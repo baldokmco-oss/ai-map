@@ -1,0 +1,1398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI 超级公司 · 树状工作流无限画布</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    background: var(--background, #080c12);
+    color: var(--foreground, #eef2f6);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+    overflow: hidden;
+  }
+
+  .viewport {
+    position: relative;
+    width: 100%;
+    height: 100vh;
+    background-color: #090e15;
+    background-image: radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px);
+    background-size: 24px 24px;
+    border-radius: 0;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+    cursor: grab;
+  }
+  .viewport.dragging { cursor: grabbing; }
+
+  .toolbar {
+    position: absolute; top: 12px; left: 12px; right: 12px; z-index: 25;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    pointer-events: none;
+  }
+  .tb-group {
+    pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(12, 18, 28, 0.92); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px;
+    padding: 5px 10px; font-size: 12px; color: #e2e8f0;
+  }
+  .tb-btn {
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #fff; border-radius: 7px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .tb-btn:hover { background: rgba(34, 197, 94, 0.28); border-color: rgba(34, 197, 94, 0.65); }
+  .tb-btn.o:hover { background: rgba(249, 115, 22, 0.28); border-color: rgba(249, 115, 22, 0.65); }
+  .tb-hint { font-size: 11px; color: #94a3b8; }
+
+  /* 模式切换 Tab（全景树 ↔ 实战流水线） */
+  .mode-tabs { display: inline-flex; align-items: center; gap: 4px; background: rgba(0, 0, 0, 0.35); padding: 3px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.1); }
+  .mode-tab {
+    background: transparent; border: 1px solid transparent; color: #cbd5e1;
+    border-radius: 7px; padding: 4px 10px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; transition: all 0.16s ease; white-space: nowrap;
+  }
+  .mode-tab:hover { color: #fff; background: rgba(255,255,255,0.08); }
+  .mode-tab.active {
+    background: linear-gradient(135deg, rgba(34,197,94,0.32), rgba(249,115,22,0.28));
+    border-color: rgba(134,239,172,0.65); color: #fff;
+    box-shadow: 0 0 12px rgba(34,197,94,0.22);
+  }
+  .mode-badge {
+    font-size: 9.5px; padding: 1px 5px; border-radius: 999px; margin-left: 4px;
+    background: rgba(249,115,22,0.28); color: #fed7aa; border: 1px solid rgba(249,115,22,0.45);
+  }
+
+  .world {
+    position: absolute; top: 0; left: 0;
+    transform-origin: 0 0;
+  }
+
+  svg.edges {
+    position: absolute; top: 0; left: 0;
+    pointer-events: none; overflow: visible;
+  }
+  .tree-path { fill: none; stroke-width: 2.2; stroke-linecap: round; opacity: 0.85; }
+  .c-b { stroke: #38bdf8; }
+  .c-g { stroke: #4ade80; }
+  .c-o { stroke: #fb923c; }
+  .c-p { stroke: #c084fc; }
+  .c-w { stroke: #94a3b8; }
+
+  .el-bg { fill: #0d1420; stroke: rgba(255,255,255,0.16); stroke-width: 1; }
+  .el-txt { fill: #f8fafc; font-size: 10.5px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; }
+
+  /* 树状节点卡片 */
+  .node {
+    position: absolute;
+    background: linear-gradient(155deg, rgba(22, 32, 48, 0.96), rgba(12, 18, 28, 0.98));
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  }
+  .node:hover { border-color: rgba(255,255,255,0.48); z-index: 10; }
+  .node.active { border-color: #ffffff; box-shadow: 0 0 0 2px rgba(255,255,255,0.45), 0 12px 28px rgba(0,0,0,0.65); z-index: 12; }
+
+  .n-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 7px 10px; border-radius: 11px 11px 0 0;
+    font-size: 12.5px; font-weight: 700; color: #fff;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .n-hdr.only { border-radius: 11px; border-bottom: none; padding: 10px 12px; }
+  .h-w { background: linear-gradient(90deg, rgba(255,255,255,0.22), rgba(255,255,255,0.06)); }
+  .h-b { background: linear-gradient(90deg, rgba(56,189,248,0.34), rgba(56,189,248,0.08)); }
+  .h-g { background: linear-gradient(90deg, rgba(34,197,94,0.34), rgba(34,197,94,0.08)); }
+  .h-o { background: linear-gradient(90deg, rgba(249,115,22,0.36), rgba(249,115,22,0.08)); }
+  .h-p { background: linear-gradient(90deg, rgba(168,85,247,0.36), rgba(168,85,247,0.08)); }
+
+  .n-real {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9px; padding: 1px 6px; border-radius: 999px;
+    background: rgba(0,0,0,0.45); color: #f8fafc; white-space: nowrap;
+  }
+  .n-body { padding: 7px 10px 9px; }
+  .n-meta { font-size: 11px; color: #cbd5e1; margin-bottom: 5px; }
+  .n-chips { display: flex; flex-wrap: wrap; gap: 3.5px; }
+  .chip {
+    font-size: 9.8px; padding: 2px 6px; border-radius: 5px;
+    background: rgba(0,0,0,0.48); border: 1px solid rgba(255,255,255,0.14); color: #e2e8f0;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  .chip:hover { transform: translateY(-1px); background: rgba(255,255,255,0.2); border-color: #fff; color: #fff; }
+  .chip.chip-active { background: rgba(249,115,22,0.36); border-color: #fdba74; color: #fff; box-shadow: 0 0 8px rgba(249,115,22,0.45); }
+  .chip.o { color: #fed7aa; border-color: rgba(249,115,22,0.38); }
+  .chip.g { color: #bbf7d0; border-color: rgba(34,197,94,0.38); }
+  .chip.b { color: #bae6fd; border-color: rgba(56,189,248,0.38); }
+  .chip.p { color: #e9d5ff; border-color: rgba(168,85,247,0.38); }
+
+  /* 折叠/展开小圆钮（默认左→右在右侧；自上而下在底部） */
+  .toggle-btn {
+    position: absolute; right: -11px; top: 50%; transform: translateY(-50%);
+    width: 20px; height: 20px; border-radius: 50%;
+    background: #131c2b; border: 1.5px solid rgba(255,255,255,0.45);
+    color: #fff; font-size: 12px; font-weight: 700; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; z-index: 15; transition: all 0.15s ease;
+  }
+  .toggle-btn:hover { background: #22c55e; border-color: #86efac; color: #052e16; }
+  .world.dir-td .toggle-btn {
+    right: auto; top: auto; bottom: -11px; left: 50%; transform: translateX(-50%);
+  }
+
+  .port-in {
+    position: absolute; left: -5px; top: 50%; transform: translateY(-50%);
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #fb923c; border: 2px solid #090e15;
+  }
+  .world.dir-td .port-in.port-top {
+    left: 50%; top: -5px; transform: translateX(-50%);
+  }
+
+  /* 全屏毛玻璃背景遮罩 + 正中央聚焦弹窗 */
+  .drawer-backdrop {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+    background: rgba(5, 9, 16, 0.56);
+    backdrop-filter: blur(12px) saturate(135%);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.22s ease;
+  }
+  .drawer-backdrop.open {
+    opacity: 1; pointer-events: auto;
+  }
+  .drawer {
+    position: relative; width: 580px; max-width: calc(100vw - 32px); max-height: min(84vh, 760px);
+    background: linear-gradient(160deg, rgba(18, 28, 43, 0.92), rgba(9, 14, 23, 0.96));
+    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 18px;
+    padding: 18px 20px; overflow-y: auto;
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    transform: scale(0.94) translateY(10px); opacity: 0;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  }
+  .drawer-backdrop.open .drawer {
+    transform: scale(1) translateY(0); opacity: 1;
+  }
+  .dr-back {
+    display: none; align-items: center; gap: 5px;
+    background: rgba(34,197,94,0.16); border: 1px solid rgba(34,197,94,0.4);
+    color: #86efac; border-radius: 7px; padding: 4px 9px; font-size: 11px;
+    cursor: pointer; margin-bottom: 9px;
+  }
+  .dr-back.show { display: inline-flex; }
+  .dr-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+  .dr-title { font-size: 15.5px; font-weight: 700; color: #fff; }
+  .dr-sub { font-size: 11px; color: #86efac; margin-top: 3px; font-family: var(--font-mono, ui-monospace, monospace); }
+  .dr-close { background: rgba(255,255,255,0.09); border: none; color: #cbd5e1; width: 26px; height: 26px; border-radius: 7px; cursor: pointer; font-size: 14px; flex-shrink: 0; }
+  .dr-close:hover { background: rgba(255,255,255,0.2); color: #fff; }
+
+  .dr-sec { background: rgba(0,0,0,0.34); border: 1px solid rgba(255,255,255,0.09); border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; }
+  .dr-lbl { font-size: 10.5px; font-weight: 700; margin-bottom: 5px; letter-spacing: 0.3px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .lbl-o { color: #fdba74; } .lbl-g { color: #86efac; } .lbl-b { color: #7dd3fc; } .lbl-p { color: #d8b4fe; } .lbl-r { color: #fca5a5; }
+  .dr-txt { font-size: 12px; color: #e2e8f0; line-height: 1.55; }
+
+  /* 实战流水线极简 3 模块专属样式 */
+  .pb-tune-wrap { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .pb-tune-tag {
+    font-size: 10.5px; padding: 2px 7px; border-radius: 6px;
+    background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.32); color: #bae6fd;
+  }
+  .pb-tune-note { font-size: 10.5px; color: #94a3b8; margin-top: 6px; line-height: 1.45; }
+
+  .pb-checks { list-style: none; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  .pb-checks li { font-size: 11.8px; color: #e2e8f0; line-height: 1.5; padding-left: 18px; position: relative; }
+  .pb-checks li::before { content: "✦"; position: absolute; left: 0; top: 0; color: #86efac; font-size: 11px; }
+
+  .pb-prompt-box {
+    user-select: text; -webkit-user-select: text;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11.2px; line-height: 1.58; color: #f1f5f9; white-space: pre-wrap;
+    background: rgba(6, 10, 16, 0.78); border: 1px solid rgba(56,189,248,0.28);
+    border-radius: 8px; padding: 9px 10px; margin-top: 4px;
+  }
+  .pb-copy-btn {
+    background: rgba(34,197,94,0.22); border: 1px solid rgba(74,222,128,0.55);
+    color: #dcfce7; border-radius: 6px; padding: 2px 8px; font-size: 10.5px; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  .pb-copy-btn:hover { background: rgba(34,197,94,0.38); color: #fff; }
+  .pb-copy-btn.copied { background: rgba(249,115,22,0.35); border-color: #fdba74; color: #fff; }
+
+  .pb-evolve-box {
+    background: linear-gradient(135deg, rgba(34,197,94,0.12), rgba(249,115,22,0.08));
+    border: 1px solid rgba(134,239,172,0.28); border-radius: 8px; padding: 8px 10px;
+    font-size: 11.8px; color: #e2e8f0; line-height: 1.55; margin-top: 7px;
+  }
+
+  .score-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  .score-row { display: grid; grid-template-columns: 74px 1fr 28px; align-items: center; gap: 8px; font-size: 11px; color: #cbd5e1; }
+  .bar-bg { height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #fb923c); }
+</style>
+</head>
+<body>
+  <div class="viewport" id="viewport">
+    <div class="toolbar">
+      <div class="tb-group">
+        <div class="mode-tabs" id="mode-tabs">
+          <button class="mode-tab active" data-mode="tree">🌳 全景知识树<span class="mode-badge">主图</span></button>
+          <button class="mode-tab" data-mode="pb-blogger">🎙️ 口播视频框架</button>
+        </div>
+        <span class="tb-hint" id="tb-hint">滚轮缩放 · 拖空白平移 · 点圆钮折叠/展开 · <b>点任意模型看测评</b></span>
+      </div>
+      <div class="tb-group">
+        <button class="tb-btn o" id="btn-dir">⬇️ 自上而下（横屏）</button>
+        <button class="tb-btn" id="btn-expand">全部展开</button>
+        <button class="tb-btn" id="btn-collapse">只看四大主干</button>
+        <button class="tb-btn" id="btn-in">放大 +</button>
+        <button class="tb-btn" id="btn-out">缩小 -</button>
+        <button class="tb-btn o" id="btn-fit">一键掌控全局</button>
+      </div>
+    </div>
+
+    <div class="world" id="world">
+      <svg class="edges" id="edges"></svg>
+      <div id="nodes-layer"></div>
+    </div>
+
+    <div class="drawer-backdrop" id="drawer-backdrop">
+      <div class="drawer" id="drawer">
+      <button class="dr-back" id="dr-back">← 返回所属步骤 / 部门总览</button>
+      <div class="dr-top">
+        <div>
+          <div class="dr-title" id="dr-title"></div>
+          <div class="dr-sub" id="dr-sub"></div>
+        </div>
+        <button class="dr-close" id="dr-close">✕</button>
+      </div>
+      <!-- 实战流水线 5 大模块视图 -->
+      <div id="dr-playbook-body" style="display:none;"></div>
+      <!-- 原全景知识树 & 模型单品打分视图 -->
+      <div id="dr-tree-body">
+        <div class="dr-sec" id="sec-scores" style="display:none;">
+          <div class="dr-lbl lbl-g">📊 核心能力维度评分（满分 10 分）</div>
+          <div class="score-list" id="dr-scores"></div>
+        </div>
+        <div class="dr-sec"><div class="dr-lbl lbl-o" id="lbl-1">🏢 在这家公司里的形象角色</div><div class="dr-txt" id="dr-company"></div></div>
+        <div class="dr-sec"><div class="dr-lbl lbl-g" id="lbl-2">⚙️ 真实 AI 世界的底层原理 & 实际作用</div><div class="dr-txt" id="dr-real"></div></div>
+        <div class="dr-sec"><div class="dr-lbl lbl-b" id="lbl-3">🎒 顺手搞懂它附带的子术语</div><div class="dr-txt" id="dr-terms"></div></div>
+        <div class="dr-sec"><div class="dr-lbl lbl-g" id="lbl-4">🔗 上下游协作关系</div><div class="dr-txt" id="dr-flow"></div></div>
+        <div class="dr-sec"><div class="dr-lbl lbl-p" id="lbl-5">⚔️ 同岗位竞品 PK 与选型口诀</div><div class="dr-txt" id="dr-pk"></div></div>
+        <div class="dr-sec"><div class="dr-lbl lbl-r" id="lbl-6">🚨 小白最容易踩的坑</div><div class="dr-txt" id="dr-trap"></div></div>
+      </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  // 纯净层级树状数据结构（0 交叉线！）
+  const TREE = {
+    id: 'root', s: 'w', w: 220, title: '🏙️ AI 超级公司全景树', real: '0→1 全局总纲',
+    meta: '按“国家基建 → 管理门禁 → 核心产线 → 对标集团”四条主枝展开，彻底告别乱线！',
+    company: '整座互联网 AI 江湖就像开一家公司：先有国家电网与公证处，再搭老板、经理、人事和门禁，然后两条产线干活出片，外面还有六大巨头公司同台竞争。',
+    actual: '把全网零碎的 AI 模型、协议、工具和平台，按严格树状层级理顺，以后出任何新东西都能一秒归位。',
+    terms: '点击右侧每个树枝上的“− / +”可以自由收起或展开你想专注看的那一条分支！',
+    flow: '从左到右逐级展开：总纲 → 四大板块 → 部门/流水线 → 具体模型单品测评。',
+    pk: '同卡片里的标签是竞争对手（如 GPT vs Claude vs Grok）；从左到右连着的是上下游流水线。',
+    trap: '不要一次死背所有词——先记住这 4 条主干，用哪条展开哪条！',
+    children: [
+      // ===== 主干 1：国家与社会大基建 =====
+      {
+        id: 'b_state', s: 'b', w: 225, edge: '底层地基', title: '🏛️ 一、国家与大基建', real: '算力/租金/公证/法规',
+        meta: '没有国家电网、场地和公证处，任何公司都开不起来',
+        company: '管水电、写字楼、工商公证和行业质检的外部社会基建。',
+        actual: '提供 GPU 算力、Token 计费、部署方式、代码与模型开源仓库及稳定性标准。',
+        terms: '展开右侧 6 个子节点查看每个基础设施的详细作用。',
+        flow: '为全公司所有部门提供电力、场地和零件。',
+        pk: '云端按量付费 vs 本地显卡买断自建。',
+        trap: '忽略底层算力和 Token 成本，聊长了额度一夜烧空。',
+        children: [
+          {
+            id: 'gpu', s: 'b', w: 245, title: '⚡ 国家发电站（算力）', real: 'GPU / VRAM',
+            meta: '全厂发动机，显卡越猛跑得越快', chips: ['NVIDIA GPU', '显存 VRAM', 'NVENC 硬解'],
+            company: '国家电网发电厂，没电谁也开不了机。',
+            actual: 'AI 推理和渲染全靠 GPU 并行算出来，显存决定一次能装多大模型。',
+            terms: 'CUDA（英伟达生态）、NVENC（显卡硬件视频加速编码）。',
+            flow: '给所有云端模型和本地独立显卡 / 统一内存设备供电。',
+            pk: 'NVIDIA（绝对霸主）vs Google TPU vs Apple M 系列统一内存。',
+            trap: '以为 CPU 好就能跑本地大模型——错，主要看显卡和显存！'
+          },
+          {
+            id: 'token', s: 'b', w: 245, title: '💰 水电计费局（电表）', real: 'Token 计费',
+            meta: 'AI 按字数走的电表，输入输出全算钱', chips: ['Token 词元', '缓存省电', '额度上限'],
+            company: '公司门口的智能电表，每读一页、每说一句都在嘀嘀走字扣钱。',
+            actual: '约 1 汉字 ≈ 1.5~2 Token；长对话每发一句都要把历史全重读一遍。',
+            terms: 'Prompt Caching（重复背景打折）、RPM/TPM（限速阀）。',
+            flow: '衡量每次调模型和跑 Agent 的真实成本。',
+            pk: '包月订阅（如 Pro 限速）vs 按量买 API（用多少付多少）。',
+            trap: '一个聊天框聊几百轮不换新对话——瞬间烧干额度！'
+          },
+          {
+            id: 'rent', s: 'b', w: 245, title: '🏢 租金与搬家集装箱', real: 'SaaS / Docker / Ollama',
+            meta: '月租云端写字楼 vs 搬回自家地下室', chips: ['SaaS 月租', 'Docker 集装箱', 'Ollama 本地跑'],
+            company: '要么按月交写字楼租金拎包入住，要么装进集装箱搬回自家电脑断网跑。',
+            actual: 'SaaS 开网页即用；Docker 打包运行环境防报错；Ollama 一键本地跑开源模型。',
+            terms: '云端部署（省心最强）vs 本地部署（隐私安全零月租）。',
+            flow: '决定整套 AI 跑在云端还是你本地硬盘里。',
+            pk: '日常追最强效果用云端 SaaS；隐私与批量免费跑用 Docker+Ollama。',
+            trap: '家用轻薄本硬装 70B 超大模型，1 分钟吐 1 个字。'
+          },
+          {
+            id: 'github', s: 'b', w: 245, title: '🏛️ 代码公证处 & 菜市场', real: 'GitHub / Hugging Face',
+            meta: '代码时光机防改坏 + 全球免费开源模型库', chips: ['GitHub', 'Git / PR', 'Hugging Face', '魔搭'],
+            company: 'GitHub 是代码公证处（谁改哪行一查就知，随时撤回）；Hugging Face 是全球免费模型大菜市场。',
+            actual: 'GitHub 管代码版本与开源项目；Hugging Face/魔搭存 Flux、DeepSeek、Wan 等开源权重。',
+            terms: 'Commit（存档点）、Branch（平行分支）、PR（交作业合并申请）。',
+            flow: '技术部代码入库；各部门白嫖全球开源轮子和免费模型。',
+            pk: 'GitHub（代码霸主）与 Hugging Face（模型霸主）双子星互补。',
+            trap: '以为只有程序员才用 GitHub——上面藏着无数免费 AI 神器和 Skill。'
+          },
+          {
+            id: 'law', s: 'b', w: 245, title: '⚖️ 质检局 & 赔钱红线', real: 'SLI / SLO / SLA',
+            meta: '考核服务稳不稳、掉链子赔不赔钱', chips: ['SLI 体检分', 'SLO 及格线', 'SLA 赔钱合同'],
+            company: '质检尺子：平时干得咋样（SLI）、心里及格线（SLO）、签合同掉链子赔钱底线（SLA）。',
+            actual: '衡量互联网与 AI 系统商业化稳定性的三大运维指标。',
+            terms: '高可用（挂一台顶一台）、限流熔断。',
+            flow: '保证 AI 从玩具变成能稳定收钱的商业系统。',
+            pk: '个人玩票看爽感，商业交付看 SLA。',
+            trap: '别把 SLI（运维指标）和 CLI（黑框命令行）听混了！'
+          }
+        ]
+      },
+
+      // ===== 主干 2：公司管理、人事与门禁 =====
+      {
+        id: 'b_admin', s: 'g', w: 225, edge: '管理中枢', title: '👔 二、管理、人事与门禁', real: '老板/调度/手册/接口',
+        meta: '把光会聊天的 AI 武装成懂规矩、长手脚的员工',
+        company: '老板下令、总经理拆活、人事发手册管档案、前台发门禁卡开窗口。',
+        actual: '解决 AI 失忆、瞎编、只能嘴炮不能操作软件、无法多任务协作四大核心难题。',
+        terms: '分成“管理调度线”和“门禁接口线”两条清晰子枝。',
+        flow: '承接老板意图，向下武装并调度所有干活部门。',
+        pk: '模型花钱都能买，唯有你这套调度 + Skill + 记忆体系才是真护城河。',
+        trap: '只买最贵模型却不搭 Skill 和门禁，等于雇了博士却不给他发电脑和手册。',
+        children: [
+          {
+            id: 'boss', s: 'g', w: 235, edge: '指挥体系', title: '👑 董事长（你）', real: 'Prompt / CLI / GUI',
+            meta: '唯一发工资的老板，定目标与审美', chips: ['Prompt 嘴说', 'CLI 黑框专线', 'GUI 点鼠标'],
+            company: '嘴说需求叫 Prompt，敲黑框直线电话直通底层叫 CLI，点鼠标叫 GUI。',
+            actual: '人类意图入口。CLI 是高手和 AI 自动化执行最高效的通道。',
+            terms: 'System Prompt（员工入职总纲领，如 SOUL.md）。',
+            flow: '把目标往下交给总经理总控或固定流水线。',
+            pk: 'GUI 适合普通人点着玩，CLI 适合极客与 AI 批量干重活。',
+            trap: '自己没想清楚标准就扔一句“做个爆款”，神仙也猜不透。',
+            children: [
+              {
+                id: 'ceo', s: 'g', w: 245, edge: '自主派单', title: '🎯 总经理总控（L4）', real: 'Multi-Agent / Orca / A2A',
+                meta: '拆大目标、定岗派活、跨部门交接', chips: ['Multi-Agent', 'Orca', 'A2A 协议', 'Manus', 'OpenClaw'],
+                company: '职业 CEO + HR：拆工单派给各部门，拿着对讲机（A2A）盯紧验收。',
+                actual: '自主智能体与多智能体编排中枢，上下文隔离不爆内存、报错自纠。',
+                terms: 'Agent（自驱员工）、Swarm（并发蜂群）、A2A（智能体互传消息）。',
+                flow: '统筹调度下游所有策划、美术、拍摄与技术部门。',
+                pk: '多智能体协作平台（如 Orca）vs 全能单兵接管电脑（如 Manus / OpenClaw）。',
+                trap: '把所有活全塞进同一个聊天窗，聊到后面失忆崩盘。'
+              },
+              {
+                id: 'wf', s: 'g', w: 245, edge: '固定步骤', title: '⚙️ 机械臂流水线（L2）', real: 'Workflow',
+                meta: '按死步骤批量跑，稳定但不许自由发挥', chips: ['Coze 扣子', 'Dify', 'n8n', 'Make'],
+                company: '焊死的工厂机械臂：第 1 步抓热点 → 第 2 步总结 → 第 3 步发群，稳但不应变。',
+                actual: '确定性工作流，适合高重复、低容错、每天定时跑的自动化任务。',
+                terms: 'Trigger（触发器）、条件分支（If/Else）。',
+                flow: '按固定节点调 API 和模型批量出货。',
+                pk: 'Coze（国内最友好）vs Dify（企业私有化）vs n8n（免费极客连接王）。',
+                trap: '把 Workflow 当成真 Agent——机械臂遇到计划外情况就会卡死。'
+              }
+            ]
+          },
+          {
+            id: 'hr_group', s: 'g', w: 235, edge: '经验与记忆', title: '🧑‍💼 人事与档案中心', real: 'Skill / RAG / 微调',
+            meta: '管手册、管记忆、管脱产进修', chips: ['Skill 技能包', 'RAG 档案柜', 'LoRA 微调'],
+            company: '让新来的大模型秒变五年老油条、绝不胡说八道的核心后勤。',
+            actual: 'Skill 固化流程规范，RAG 解决幻觉与私有资料检索，LoRA 锁死专属风格。',
+            terms: '点击右侧 3 个独立子房间看透区别。',
+            flow: '给所有干活部门上岗前注入秘籍和档案。',
+            pk: '90% 文本活靠 Skill+RAG；锁短剧主角长相靠 LoRA。',
+            trap: '每次聊天重复手打几百字要求，不懂沉淀成 Skill。',
+            children: [
+              {
+                id: 'skill', s: 'g', w: 240, title: '📘 人事培训室（SOP）', real: 'Skill',
+                meta: '老员工留下的防踩坑操作秘籍', chips: ['Skill 技能包', 'SOP', '分镜/剪辑规范'],
+                company: '墙上挂满老油条总结的防踩坑手册，实习生一领立刻变专家。',
+                actual: '可复用的 Markdown 技能说明，跨模型即插即用。',
+                terms: '零样本 vs Skill 注入。',
+                flow: '注入策划、美术、技术部；干完活再反写沉淀。',
+                pk: '长期沉淀下来的个人 Skill 库，才是别人抄不走的真正护城河。',
+                trap: '把宝贵经验留在一次性聊天记录里，下回全忘。'
+              },
+              {
+                id: 'rag', s: 'g', w: 240, title: '📚 公司记忆档案室', real: 'Context / RAG',
+                meta: '管记忆桌面 + 开卷查资料防瞎编', chips: ['Context 上下文', 'RAG 检索增强', '向量库'],
+                company: 'Context 是办公桌大小；RAG 是旁边巨型资料柜，回答前先翻柜子开卷考试。',
+                actual: '先检索私有资料再让大模型总结，专治一本正经胡说八道（幻觉）。',
+                terms: 'Embedding（语义坐标）、幻觉（AI 瞎编）。',
+                flow: '实时给大脑提供历史记忆和准确行业资料。',
+                pk: '长 Context（直接全扔桌上）vs RAG（只抽最相关 3 页，省钱精准）。',
+                trap: '不给看真实资料就让 AI 写专业报告，必瞎编。'
+              },
+              {
+                id: 'ft', s: 'g', w: 240, title: '🎓 脱产进修学院', real: 'Fine-tuning / LoRA',
+                meta: '花算力送去上特训班，练成独门画风', chips: ['Fine-tuning 微调', 'LoRA 角色插件'],
+                company: '送员工脱产进修一个月，专门练成某种独门画风或专属主角长相。',
+                actual: '用样本重调参数；生图圈最常用 LoRA（几十 MB 锁死主角长相和画风）。',
+                terms: '过拟合（死记硬背）、LoRA（轻量低成本微调）。',
+                flow: '练出专属角色 LoRA 交给美术部定妆。',
+                pk: '文本需求优先 Skill；AI 短剧锁主角长相 LoRA 极香。',
+                trap: '写普通文案就花大钱微调大模型——大炮打蚊子。'
+              }
+            ]
+          },
+          {
+            id: 'gate_group', s: 'g', w: 235, edge: '门禁与连机', title: '🪪 门禁、窗口与地道', real: 'MCP / API / SSH',
+            meta: '打通现实软件、云端服务与远程显卡机', chips: ['MCP 门禁', 'API 窗口', 'SSH 地道'],
+            company: '公司前台门禁、对外点菜窗口、工具箱门铃、以及直通分厂的地下通道。',
+            actual: '软件之间传话、AI 操控外部工具、以及跨电脑远程执行的全部协议都在这。',
+            terms: '展开右侧 3 个子房间一眼分清 MCP / API / SDK / SSH。',
+            flow: '帮内部员工打通全网软件与远程硬件。',
+            pk: '三者不是竞争关系，是互相配合的管道。',
+            trap: '把 MCP、API、SDK、SSH 混为一谈。',
+            children: [
+              {
+                id: 'mcp', s: 'g', w: 240, title: '🪪 全公司万能门禁卡', real: 'MCP',
+                meta: '统一 Type-C 插口，让 AI 长出手脚', chips: ['MCP 协议', '操控浏览器', '读写文件'],
+                company: '刷一下这张全厂通用门禁卡，AI 就能走出玻璃房直接帮你点鼠标、改文件。',
+                actual: 'Anthropic 发起的模型上下文协议，告别重复写胶水代码。',
+                terms: 'MCP Server（工具插头）、MCP Client（AI 主机）。',
+                flow: '给策划、技术和总控装上操作现实软件的双手。',
+                pk: '把五花八门的私家 API 统一成 AI 即插即用的 Type-C 标准。',
+                trap: '想得太玄乎——就当成 AI 界的 USB Type-C 接口。'
+              },
+              {
+                id: 'api', s: 'g', w: 240, title: '🪟 点菜窗口 & 工具箱', real: 'API / SDK / Webhook',
+                meta: '窗口递单 + 会员卡计费 + 自动门铃', chips: ['API 接口', 'API Key', 'SDK', 'Webhook'],
+                company: '窗口（API）按菜单（文档）点菜，刷会员卡（API Key）扣费；SDK 是省力工具箱，Webhook 是做好自动响的门铃。',
+                actual: '互联网软件与大模型之间互相借用能力的底层标准通道。',
+                terms: 'JSON（标准数据纸条）、200 OK / 401 密钥错 / 429 限流。',
+                flow: '连接公司内部流程与云端各大模型、天气/地图等服务。',
+                pk: '官方直连 API（最稳）vs 中转聚合 API（一个 Key 调全网）。',
+                trap: '把 API Key 明文贴公开代码里——等于把信用卡密码贴大街上！'
+              },
+              {
+                id: 'ssh', s: 'g', w: 240, title: '🚇 分厂机房加密地道', real: 'SSH',
+                meta: '轻薄本隔空指挥远程显卡机或云服务器干活', chips: ['SSH 隧道', '远程渲染机', '云服务器'],
+                company: '主电脑敲一行命令，顺着加密地道直接让远程重型显卡机连夜跑渲染或训练。',
+                actual: '安全远程登录协议，终端无缝接管局域网或云端另一台电脑。',
+                terms: '公钥/私钥（免密指纹钥匙）、端口转发。',
+                flow: '把重型渲染或推理任务无感甩给远程算力节点。',
+                pk: 'SSH（极速可自动化）vs 远程桌面（向日葵/ToDesk 慢且难自动化）。',
+                trap: '初学者容易把 SSH（远程连接）、SDK（开发工具包）和 SSL（加密协议）听混。'
+              }
+            ]
+          }
+        ]
+      },
+
+      // ===== 主干 3：核心干活产线（两条直线接力！）=====
+      {
+        id: 'b_biz', s: 'o', w: 225, edge: '核心产线', title: '🔥 三、核心业务产线', real: '视听短剧 ＆ 代码渲染',
+        meta: '真正干活出成品的两大车间（从左到右按顺序接力）',
+        company: '上面一条是“AI 电影/短剧宣传片场”，下面一条是“技术研发与 Remotion 代码渲染部”。',
+        actual: '视听派靠“扩散模型抽卡生成像素”，代码派靠“写代码精确算出每一帧与软件”。',
+        terms: '点击里面任意一个具体模型标签（如 GPT / Grok / Seedance / Codex）直接看优缺点打分！',
+        flow: '严格从左到右一步接一步，零乱线！',
+        pk: '实拍感/短剧走上面橙色线；科普包装/动态图表/做软件走下面绿色线。',
+        trap: '拿视频抽卡模型去硬做清晰文字图表——那是下面代码渲染线的强项！',
+        children: [
+          // 产线 A：AI 短剧/电影 5 步直线接力！
+          {
+            id: 'plan', s: 'o', w: 248, edge: '产线A · AI短剧/电影', title: '💡 1.策划编剧部', real: 'LLM 语言大脑',
+            meta: '写剧本、拆导演分镜、翻译成提示词',
+            chips: ['GPT', 'Claude', 'Gemini', 'Grok', 'DeepSeek', 'Qwen', '豆包', 'Kimi', 'GLM'],
+            company: '公司智商最高的编剧和导演大脑：把老板脑洞拆成每秒分镜和专业提示词。',
+            actual: '大语言与深度推理模型（LLM），所有内容和工程的逻辑起点。',
+            terms: '推理模型（慢思考逻辑顶）vs 通用快模型（秒回）。',
+            flow: '把画面提示词直接递给右边的 🎨美术定妆部。',
+            pk: '点上方每个品牌小标签，直接看 GPT/Claude/Gemini/Grok/DeepSeek 专属评分与优缺点！',
+            trap: '直接拿大白话丢给视频模型——必须先让策划部转成结构化导演提示词！',
+            children: [
+              {
+                id: 'art', s: 'o', w: 248, edge: '分镜提示词', title: '🎨 2.美术定妆部', real: '生图 / ComfyUI',
+                meta: '画角色三视图、场景图、镜头首尾帧',
+                chips: ['Midjourney', 'Flux', '即梦生图', 'Nano Banana', 'Grok生图', 'ComfyUI'],
+                company: '开拍前的服化道定妆组：先把主角长相和衣服画成首帧图焊死，绝不给后面变脸机会。',
+                actual: '扩散生图模型 + ComfyUI 节点画室（可挂 ControlNet 锁姿势、LoRA 锁长相）。',
+                terms: '三视图、首尾帧、ControlNet（骨架控制）。',
+                flow: '把锁死长相的首尾帧图递给右边的 🏬影视聚合商场。',
+                pk: '点上方 Midjourney / Flux / 即梦生图 / Nano Banana 看单品打分测评！',
+                trap: '跳过美术部直接文生视频——必变脸、镜头根本连不上！',
+                children: [
+                  {
+                    id: 'mall', s: 'o', w: 245, edge: '首尾帧定妆图', title: '🏬 3.影视聚合商场', real: '创作平台外壳',
+                    meta: '把各家生图+生视频打包成一站式工作台',
+                    chips: ['即梦官网(自营)', 'Liblib / LibTV', 'OiiOii', '可灵官网(自营)'],
+                    company: '分清“商场外壳”和“里面卖的发动机”：即梦是字节直营店，LibTV/OiiOii 是聚合多品牌的大商场。',
+                    actual: '应用层创作平台，省去你自己接 API 和切十个网站的麻烦，按积分扣费。',
+                    terms: '自营片场（更新自家最快）vs 聚合工坊（横向换模型最方便）。',
+                    flow: '在平台界面里点选并调用右边真正的 🎬底层视频引擎。',
+                    pk: '追字节最新模型去即梦；想一站式混搭多模型用 LibTV / OiiOii。',
+                    trap: '以为即梦和 Seedance 是竞品——即梦是片场外壳，Seedance 是它肚里的发动机！',
+                    children: [
+                      {
+                        id: 'vid', s: 'o', w: 252, edge: '调用底层引擎', title: '🎬 4.底层视频片场', real: '视频生成引擎',
+                        meta: '扩散去噪 + 时空猜像素，让首帧活起来',
+                        chips: ['Seedance 2.0/2.5', '可灵 Kling', 'MiniMax 海螺', 'Google Veo', 'Sora', 'Vidu / Wan / Runway'],
+                        company: '真正干活的 AI 摄影棚：把静止首帧变成 5~15 秒电影动态镜头。',
+                        actual: '原理不是真拍戏，而是“擦雪花（扩散去噪）+ 按概率猜下一帧像素”，所以必须用首帧按住防崩坏。',
+                        terms: 'I2V（图生视频最稳）、T2V（文生视频）、音画一体（原生同步口型音效）。',
+                        flow: '产出动态视频片段，递给右边的 🎙️声音与配乐部收尾成片。',
+                        pk: '点上方 Seedance / 可灵 / 海螺 / Veo / Sora 直接看单品优缺点测评！',
+                        trap: '一个 5 秒镜头塞 5 个复杂动作必鬼畜——一镜一动作才是王道！',
+                        children: [
+                          {
+                            id: 'aud', s: 'o', w: 245, edge: '动态片段合成', title: '🎙️ 5.声音配乐 & 成片', real: 'TTS / AI 作曲',
+                            meta: '拟人情绪配音、声音克隆、专属主题曲',
+                            chips: ['ElevenLabs', 'Fish Audio', 'MiniMax 语音', 'Suno', 'Udio'],
+                            company: '录音棚与配乐师：给画面注入呼吸感、情绪对白和洗脑 BGM，输出最终大片！',
+                            actual: '文字转语音（TTS）、10 秒克隆音色、AI 作曲生成无版权焦虑 BGM。',
+                            terms: 'ASR（语音转字幕）、BGM/SFX（配乐与转场音效）。',
+                            flow: '音画同步完成，输出最终 AI 短剧/电影成片！',
+                            pk: '点上方 ElevenLabs / Suno 看详细测评；中文拟人配音首选 Fish Audio / MiniMax。',
+                            trap: '口播背景音忘了勾“纯音乐（Instrumental）”，人声唱歌和说话打架！'
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+
+          // 产线 B：代码研发 & Remotion 精准渲染（干净直线接力！）
+          {
+            id: 'tech', s: 'g', w: 255, edge: '产线B · 代码/动效渲染', title: '💻 1.技术研发 & 代码渲染部', real: 'Coding Agent / Remotion',
+            meta: '写软件(Vibe Coding) + 用代码精准渲染高质量动态包装',
+            chips: ['Codex', 'Claude Code', 'Antigravity', 'Cursor / Trae', 'Remotion', 'FFmpeg'],
+            company: '最稳的工程师团队：不抽卡碰运气，靠写代码造软件，或一帧帧精确算出丝滑的 MG 科普与数据可视化视频！',
+            actual: 'AI 编程智能体 + Remotion（React 写视频）+ FFmpeg。文字 100% 锐利、节奏精准可控、组件无限复用。',
+            terms: 'Vibe Coding（动嘴指挥 AI 写软件）、组件库（写一次以后换字 1 分钟出新片）。',
+            flow: '写好代码 → 经 SSH 甩给远程显卡机渲染、代码存 GitHub → 交付高清成片/软件！',
+            pk: '点上方 Codex / Claude Code / Antigravity / Remotion 看单品打分与优缺点！',
+            trap: '做知识科普和高级字幕包装却去死磕视频抽卡——代码渲染才是降维打击！',
+            children: [
+              {
+                id: 'tech_out', s: 'g', w: 240, edge: 'SSH渲染 + GitHub存档', title: '🚀 2.精准成片 & 软件交付', real: '60fps MG / App',
+                meta: '清晰文字包装、高级交互画布、自动工具',
+                chips: ['MG 动态可视化', 'Vibe Coding 软件', '可复用组件库'],
+                company: '稳定、可控、零鬼畜的商业级交付成果，还能把每次做好的动效与工具沉淀成永久资产。',
+                actual: '信息可视化视频包装、交互网页、自动化工具和个人知识画布，都是这条产线的典型产物。',
+                terms: '资产复利（每做一期视频，下一期越做越快、越做越高级）。',
+                flow: '成品交付给老板验收上线！',
+                pk: '与上面产线 A（即梦电影感素材）结合，就是全网最顶级的“实拍感 + 高级包装”王炸组合。',
+                trap: '做完一期不沉淀组件库，每期从零重写。'
+              }
+            ]
+          }
+        ]
+      },
+
+      // ===== 主干 4：同城 6 大对标竞争集团 =====
+      {
+        id: 'b_rival', s: 'p', w: 225, edge: '行业格局', title: '⚔️ 四、同城 6 大对标集团', real: '巨头全产业链 PK',
+        meta: '市面上爆火模型背后的 6 大阵营正面硬刚',
+        company: '就像同城 6 家超级竞争巨头，各家都在疯狂招兵买马抢占策划、美术、影视和技术岗位。',
+        actual: '看懂巨头阵营，以后冒出新名字一看是哪家出的，立刻知道它的脾气和定位。',
+        terms: '展开右侧 6 家集团，点击各家卡片看它的全套王牌产品矩阵。',
+        flow: '彼此激烈竞争，倒逼价格越来越便宜、效果越来越逆天。',
+        pk: '没有一家通吃所有岗位——顶级玩家都是“博采众长混搭着用”！',
+        trap: '只认一家大厂死磕到底，错过别的阵营的单项冠军。',
+        children: [
+          {
+            id: 'r_openai', s: 'p', w: 255, title: '🏢 OpenAI 集团', real: '老牌全能霸主',
+            meta: '聊天 + 编程 + 画图 + 视频全占', chips: ['GPT', 'Codex', 'Sora'],
+            company: '资历最老的全能老大哥，几乎每个岗位都有明星王牌。',
+            actual: '闭源商业路线代表，生态最成熟，Codex 跑重工程非常扎实。',
+            terms: 'ChatGPT（网页）vs API（接口）vs Codex（写代码）。',
+            flow: '全岗位与 Google、Anthropic、字节正面竞争。',
+            pk: '全能稳健但贵；点上方 GPT / Codex / Sora 可看各自单品测评！',
+            trap: '以为 ChatGPT 就是全部，其实 Codex 才是重活王牌。'
+          },
+          {
+            id: 'r_google', s: 'p', w: 255, title: '🏢 Google 集团', real: '自带发电站的全栈豪门',
+            meta: '自研芯片 + 超大记忆 + 顶级多模态大片', chips: ['Gemini', 'Antigravity', 'Nano Banana', 'Google Veo'],
+            company: '家底最厚、连芯片发电站都自研的豪门，看视频和超大记忆力独一档。',
+            actual: '原生多模态最强，Gemini 统筹 + Nano Banana 改图 + Veo 电影光影。',
+            terms: 'TPU（谷歌自研算力芯片）、原生多模态。',
+            flow: '全产业链自给自足，非常适合担任多模态审片、长资料统筹与策划中枢。',
+            pk: '点上方 Gemini / Antigravity / Nano Banana / Veo 看单品测评！',
+            trap: '只拿它当纯文字聊天，浪费了它直接看完整视频的天赋。'
+          },
+          {
+            id: 'r_anth', s: 'p', w: 255, title: '🏢 Anthropic 集团', real: '程序员之神 + MCP 标准制定者',
+            meta: '不拍电影，把大脑和代码品味做到极致', chips: ['Claude', 'Claude Code', 'MCP'],
+            company: '最讲究品味和工程洁癖的精品硬核公司，顺手发明了全行业 MCP 门禁。',
+            actual: 'Claude 写代码和长文去 AI 味口碑第一；主导开源 MCP 协议。',
+            terms: 'Claude Code（带火 CLI 编程浪潮）。',
+            flow: '技术部最爱引擎，定义了全行业的门禁接口标准。',
+            pk: '点上方 Claude / Claude Code 看单品测评；缺点是贵且没视频模型。',
+            trap: '以为 Claude 只会写文章——它其实是程序员公认顶级写代码神器。'
+          },
+          {
+            id: 'r_xai', s: 'p', w: 255, title: '🏢 xAI 集团（马斯克）', real: '直连 X 热点 + 尺度最放得开',
+            meta: '背靠推特实时数据 + 巨型显卡集群', chips: ['Grok', 'Grok生图', 'Grok Video'],
+            company: '马斯克的叛逆新贵：直连全球最快新闻推特大屏，嘴毒幽默、极少说教。',
+            actual: '实时全网热点检索无敌，对话与生图限制比传统大厂宽松得多。',
+            terms: 'Colossus（几十万张显卡堆出的超级算力集群）。',
+            flow: '追海外一手热点、犀利策划和无拘束创意图首选。',
+            pk: '点上方 Grok 看详细测评！',
+            trap: '查刚爆发的全球热点还去问离线旧模型，直接问 Grok 最准。'
+          },
+          {
+            id: 'r_byte', s: 'p', w: 255, title: '🏢 字节跳动集团', real: '中文流量 + 短剧片场霸主',
+            meta: '最懂抖音爆款和普通人审美的全能巨头', chips: ['豆包', '即梦生图', 'Seedance 2.0/2.5', 'Coze', 'Trae'],
+            company: '手握抖音流量池，从策划、流水线、写代码到 AI 电影片场全线配齐。',
+            actual: '即梦 + Seedance 已成国内 AI 短剧与带货视频的绝对主力。',
+            terms: '火山引擎（字节企业级 API 云窗口）。',
+            flow: '覆盖国内创作者策划→生图→生视频→分发全链路。',
+            pk: '点上方 豆包 / 即梦生图 / Seedance 看详细测评！',
+            trap: '做抖音中文爆款放着最顺手的即梦不用，硬啃英文海外工具。'
+          },
+          {
+            id: 'r_cn', s: 'p', w: 255, title: '🏢 中国开源 & 专精群雄', real: '开源地板价 + 细分单项冠军',
+            meta: '掀翻高价壁垒，视频与语音世界顶流', chips: ['DeepSeek', 'Qwen', '可灵 Kling', 'MiniMax 海螺', 'Kimi'],
+            company: '把细分岗位做到世界顶尖的狠人军团：开源推理打穿地板价，物理动作和表情戏称霸片场。',
+            actual: '全球开源性价比最高、垂直场景落地最猛的力量。',
+            terms: '开源平权（让个人低成本拥有顶级大脑）。',
+            flow: '既能当低价 API，也能去开源菜市场免费下到本地跑。',
+            pk: '点上方 DeepSeek / Qwen / 可灵 / 海螺 / Kimi 看各自详细测评！',
+            trap: '盲目迷信外国模型——视频生成、中文配音与开源性价比中国已是顶流。'
+          }
+        ]
+      }
+    ]
+  };
+
+  // 单品详细测评库（点击任意模型小标签直接下钻）
+  const CHIP_PROFILES = {
+    'GPT': { sub:'OpenAI · 通用全能老大哥（GPT-4o / GPT-5 / o系列）', scores:[['深度思考',9.2],['文案创作',8.8],['代码工程',9.0],['生态全能',9.8]], intro:'OpenAI 标杆大模型家族，分“日常快思考”和“深度推理 o 系列”，综合最均衡。', pros:'全能稳健、逻辑条理极其清晰、多轮复杂指令遵循度高、生态配件最全。', cons:'中文口语网感和文学细腻度略逊 Claude 与国产豆包/DeepSeek，偶有“翻译腔”；价格偏贵。', scene:'商业分析、框架拆解、英文写作或全能日常办公闭眼不出错。', rival:'对标 Claude（文笔/代码更细腻）、Gemini（看视频/记忆更强）、Grok（热点更快）。', trap:'别拿免费基础版评判实力，深度推理版和 Pro 版才是真王者。' },
+    'Claude': { sub:'Anthropic · 文笔与编程公认天花板', scores:[['深度思考',9.4],['文案创作',9.8],['代码工程',9.8],['审美品味',9.7]], intro:'Anthropic 旗舰模型，全球程序员和高端创作者口碑第一的“灵魂大脑”。', pros:'写文章极自然像真人（去 AI 味第一）、写复杂前端动效和代码品味极高、极懂潜台词。', cons:'贵、额度消耗快、风控严、没有自家原生画图和视频模型。', scene:'高质量口播脚本、深度长文、复杂代码与高颜值网页动效开发。', rival:'代码与文字质感压 GPT 一头；看视频不如 Gemini，价格不如 DeepSeek。', trap:'越像“跟顶级总监聊天”越出彩，别用生硬机械格式跟它说话。' },
+    'Gemini': { sub:'Google · 原生多模态 & 超长记忆霸主', scores:[['深度思考',9.3],['看图看视频',9.9],['超长记忆',9.9],['统筹规划',9.4]], intro:'谷歌原生多模态旗舰，天生就能直接看视频、听音频、读超长文档，无需拆成纯文字。', pros:'百万级超长记忆不失忆、直接看 1 小时视频拉片拆解全网独一档、统筹极快。', cons:'国内直连有网络门槛；细分本土热梗网感有时需给参考样本。', scene:'拉片拆爆款视频、吞几十万字资料、当团队总指挥与策划导演。', rival:'多模态与长上下文碾压 GPT/Claude；生态自带 Nano Banana 和 Veo。', trap:'只当纯文字聊天用，浪费了它直接看完整视频的恐怖天赋！' },
+    'Grok': { sub:'xAI (马斯克) · 实时热点 & 尺度最宽松的叛逆天才', scores:[['实时热点',9.9],['深度思考',9.0],['生图放得开',9.5],['中文网感',8.0]], intro:'马斯克旗下 xAI 打造的模型，直连 X（推特）全球实时数据流，进化速度极快。', pros:'全网最快追热点（10 分钟前全球大事都知道）、说话直爽毒舌不爱说教、内容限制最宽松。', cons:'中文精细文案和抖音本土节奏略逊国产模型和 Claude；代码生态追赶中。', scene:'追海外最新 AI 资讯、写犀利观点、画传统大厂易拒审的创意图。', rival:'实时舆情与宽松尺度独一份；深度编程写作稍逊 Claude/GPT。', trap:'查刚爆发的全球热点还问离线旧模型，直接问 Grok 效率高十倍。' },
+    'DeepSeek': { sub:'深度求索 · 国产开源推理之王 & 性价比核弹', scores:[['深度思考',9.5],['中文文笔',9.4],['性价比',10.0],['开源本地',9.8]], intro:'轰动全球的中国开源推理黑马（R1 / V3），用极低成本打入世界第一梯队。', pros:'极便宜（可开源免费本地跑）、中文毒舌/扎心/古风文笔极强、透明展示深度思考过程。', cons:'官网高峰期偶发繁忙；多模态画图/视频非主战场；简单问题易过度思考。', scene:'写扎心爆款中文文案、复杂逻辑推演、低成本批量跑业务 API。', rival:'用 1/20 价格硬刚 GPT/Claude 的推理与中文写作。', trap:'写简单短句关掉慢思考模式，反而更干脆利索。' },
+    'Qwen': { sub:'阿里通义千问 · 全球最强开源家族之一', scores:[['代码能力',9.1],['中文理解',9.2],['开源生态',9.9],['全能均衡',9.2]], intro:'阿里通义全尺寸开源模型家族，编程版（Qwen-Coder）和视频版（万相 Wan）全线开源。', pros:'开源主力、编程与数学极强、极易用 Ollama 装进自己电脑免费跑。', cons:'营销声量不如豆包和 DeepSeek 破圈，小白常低估实力。', scene:'本地私有化部署、低成本自动化写代码、批量处理中文数据。', rival:'与 DeepSeek、Llama 并称全球开源三巨头。', trap:'16GB 内存电脑选 7B~14B 量化版最丝滑。' },
+    '豆包': { sub:'字节跳动 · 最懂中国普通人与抖音网感的国民 AI', scores:[['中文网感',9.5],['语音交互',9.6],['上手门槛',9.8],['深度代码',8.2]], intro:'字节跳动国民级 AI 助手，深度打通抖音、Coze 与即梦。', pros:'国内直连飞快、语音对话极像真人、最懂抖音爆款网感、免费额度大方。', cons:'极复杂底层软件架构不如 Claude / Codex / DeepSeek-R1。', scene:'语音头脑风暴、写接地气抖音口播、配合即梦一条龙做中文内容。', rival:'国民易用度第一；硬核工程稍逊海外旗舰。', trap:'别只当闲聊工具，背后的火山引擎和豆包工作台能接很多 Skill。' },
+    'Kimi': { sub:'月之暗面 · 中文长文档阅读专家', scores:[['长文阅读',9.3],['中文总结',9.1],['联网搜索',9.0],['代码能力',8.5]], intro:'国内最早带火超长上下文的明星产品，极擅长吃下几十份 PDF 和网页做总结。', pros:'读长研报/论文/会议记录提炼重点非常稳、排版清爽、中文搜索强。', cons:'面临 Gemini 和 DeepSeek 强力竞争。', scene:'速读 10 份行业研报、整理长资料调研。', rival:'长文档赛道对标 Gemini 与豆包。', trap:'专业数据记得点原文链接核对。' },
+    'GLM': { sub:'智谱 AI · 国产老牌全栈', scores:[['中文能力',8.8],['工具调用',9.0],['视频多模态',8.7],['性价比',9.2]], intro:'清华系智谱 AI 全栈大模型，较早推出操作手机/电脑的 AutoGLM 和清影视频。', pros:'API 极便宜且工具调用很稳，国产端到端操作设备探索早。', cons:'极致文案爆发力和顶级视频画质略逊头部单项冠军。', scene:'低成本批量调 API、体验操作手机/浏览器自动化。', rival:'国产综合全栈，对标通义、豆包、MiniMax。', trap:'调用时区分通用版、视觉版与长文本版。' },
+    'Midjourney': { sub:'Midjourney · AI 生图审美天花板', scores:[['画面审美',9.9],['电影光影',9.8],['中文理解',7.2],['精准控图',8.0]], intro:'传奇独立团队生图模型，随便几个词就能出好莱坞概念图。', pros:'光影、构图、色彩高级感全网独一档，极适合定调全片风格（Sref）。', cons:'纯收费、画面写中文字差、局部精细改图不如 Nano Banana / Flux。', scene:'定调电影高级审美、画概念图与极具冲击力的视频首帧。', rival:'审美压 Flux 一头，但可控性和中文海报不如 Flux/即梦。', trap:'最吃精炼英文摄影术语+风格参考码，别写中文小作文。' },
+    'Flux': { sub:'Black Forest Labs · 全球开源生图王者', scores:[['画面写实',9.5],['可控/LoRA',9.9],['开源免费',9.9],['上手门槛',7.5]], intro:'SD 原班人马打造的开源生图核弹，把真实感和手指准确率拉到顶峰。', pros:'开源本地免费跑、与 ComfyUI + LoRA + ControlNet 结合锁死主角长相姿势！', cons:'本地搭 ComfyUI 有门槛且吃显存（建议 12G+）。', scene:'AI 短剧工业化量产：训练主角 LoRA、锁死三视图与精准首帧。', rival:'开源可控王者，与闭源审美王者 Midjourney 分庭抗礼。', trap: '新手先在 Liblib 网页跑熟再搬回本地。' },
+    '即梦生图': { sub:'字节跳动 · 中文海报与抖音封面神器', scores:[['中文直出',9.8],['画面美观',9.3],['上手门槛',9.8],['接视频',9.9]], intro:'即梦内置生图引擎，专为中文语境和抖音短视频/电商海报优化。', pros:'写大白话中文就能出好图、画面直出清晰中文字、出完一键转 Seedance 做视频！', cons:'底层精细节点控制不如本地 Flux + ComfyUI。', scene:'做抖音封面图、中文海报、即梦视频无缝首尾帧。', rival:'中文海报与短剧首帧效率吊打海外纯英文工具。', trap:'提前选好 9:16 竖屏或 16:9 横屏比例再出图。' },
+    'Nano Banana': { sub:'Google Gemini 生图 · 听话改图与一致性神笔', scores:[['听懂指令',9.8],['局部改图',9.8],['角色一致',9.6],['画面质感',9.3]], intro:'谷歌爆火的多模态生图/改图引擎，最大绝活是“像跟真设计师说话一样改图”。', pros:'说“把咖啡换奶茶、衣服换橙色、表情更开心，其他不动”，改得极准且完全不变脸！', cons:'极艺术氛围略逊 Midjourney。', scene:'给同一主角换装/换表情/换场景做连戏分镜首帧，效率逆天！', rival:'自然语言局部改图与一致性稳居全球最前列。', trap:'一次提十个打架要求——分两轮微调最稳。' },
+    'Seedance 2.0/2.5': { sub:'字节跳动 · 抖音 AI 短剧与音画一体主力引擎', scores:[['运镜丝滑',9.6],['音画一体',9.6],['中文理解',9.7],['性价比',9.4]], intro:'字节旗舰视频引擎（跑在即梦片场肚子里），专为流畅运镜和声画同步优化。', pros:'运镜丝滑有电影感、中文理解极准、原生音画一体口型贴合，萌宠/短剧爆款主力。', cons:'极激烈多人武打碰撞偶尔需抽卡 2~3 次。', scene:'抖音爆款剧情、萌宠带货、AI 短剧绝对主力发动机。', rival:'国内正面硬刚快手可灵（物理稳）与 MiniMax 海螺（微表情绝）。', trap:'按“主体+单一明确动作+运镜+光影+声音”写提示词，出片率暴涨！' },
+    '可灵 Kling': { sub:'快手 · 物理规律最稳的动作大片发动机', scores:[['物理规律',9.6],['大幅动作',9.5],['首尾帧控',9.5],['电影写实',9.4]], intro:'快手自研并惊艳全球的视频大模型，以“极讲物理规矩”闻名。', pros:'奔跑、打斗、倒水等大幅度动作极稳不易鬼畜；首尾帧过渡极顺滑。', cons:'高峰期偶尔排队久；高画质模式消耗积分偏快。', scene:'激烈动作戏、写实物理互动、严格 A→B 首尾帧过渡镜头。', rival:'与字节 Seedance 并称国产视频双雄。', trap:'普通微表情镜头不必硬排最贵档位。' },
+    'MiniMax 海螺': { sub:'MiniMax · 人物微表情与情绪爆发力王者', scores:[['人物表情',9.7],['生成速度',9.5],['情绪张力',9.6],['配音配套',9.5]], intro:'MiniMax 视频引擎，人物眼神戏、哭笑愤怒等微表情极其生动抓人。', pros:'出片快、面部情绪表现力极强不面瘫，且自家配套顶级拟人语音。', cons:'超复杂大场景多物体物理严谨度略逊可灵。', scene:'近景情绪戏、情感短剧对白特写、高速批量出片。', rival:'与 Seedance、可灵构成国内短剧三驾马车。', trap:'特写戏给足“眼神变化、嘴角微颤”等细节词威力最大。' },
+    'Google Veo': { sub:'Google DeepMind · 好莱坞光影与原生音效天花板', scores:[['电影质感',9.9],['原生音效',9.8],['物理真实',9.6],['获取成本',7.2]], intro:'谷歌顶级视频模型，以胶片级光影、自然镜头调度和惊艳原生音效著称。', pros:'画面高级感拉满、原生环境音/对白/脚步声严丝合缝，几乎免后期找音效。', cons:'国内门槛和成本偏高，本土方言文化理解不如即梦/可灵。', scene:'国际化商业广告、电影预告片级质感镜头、科幻/自然奇观大片。', rival:'顶级画质对标 Sora，原生音频与写实光影更胜一筹。', trap:'用英文润色后的分镜提示词出片质感远超机翻中文。' },
+    'Sora': { sub:'OpenAI · 物理世界模拟与奇观脑洞先锋', scores:[['创意脑洞',9.6],['长镜头感',9.3],['画面细腻',9.2],['中文适配',7.5]], intro:'最早引爆全球 AI 视频革命的标志性模型，擅长天马行空想象力与故事板编排。', pros:'超现实奇观脑洞极强，支持 Storyboard 时间轴分段控制。', cons:'日常中文短剧实用度反而不如迭代飞快的国产可灵/Seedance，且贵。', scene:'科幻概念片、超现实创意视觉、艺术短片。', rival:'对标 Veo 与国产双雄。', trap:'别盲信最早名气，中文短剧优先即梦/可灵更顺手。' },
+    'Codex': { sub:'OpenAI · 稳健硬核的工程执行与代码渲染主力', scores:[['工程稳健',9.6],['长任务执行',9.5],['Remotion渲染',9.4],['前端品味',8.9]], intro:'OpenAI 专职写代码、跑终端命令的编程智能体，极擅长长链路工程落地与自动化脚本。', pros:'执行扎实、跑长链路构建/FFmpeg 预处理/Remotion 渲染不易偷懒乱改，逻辑严密。', cons:'创意脑洞和口语爆款文案不如 Gemini / Claude 灵动。', scene:'重型代码落地、视频批量预处理与渲染、脚本开发与 Bug 攻坚。', rival:'与 Claude Code、Antigravity 组成全球编程 Agent 三巨头。', trap:'先对齐需求框架，再把清晰施工单交给 Codex 执行，交付最稳！' },
+    'Claude Code': { sub:'Anthropic · 终端里的编程品味天花板', scores:[['代码品味',9.9],['架构重构',9.8],['前端动效',9.8],['额度成本',7.2]], intro:'Anthropic 命令行编程 Agent，直接带火 CLI 终端指挥 AI 写项目的浪潮。', pros:'前端页面与动效审美极高、复杂代码库理解力变态、改 Bug 像十年架构师。', cons:'烧额度快、贵、国内账号网络环境要求严。', scene:'高颜值网页工具、复杂系统从 0 到 1、疑难重构。', rival:'与 Codex、Antigravity 正面竞争。', trap:'按小步验收提交 Git，别一口气让它全盘重写。' },
+    'Antigravity': { sub:'Google · 多模态统筹与智能体协作主力', scores:[['多模态协同',9.7],['策划统筹',9.6],['大上下文',9.8],['工具联动',9.5]], intro:'谷歌基于 Gemini 打造的强力 Agent 平台，兼顾多模态理解、策划统筹与代码开发。', pros:'直接看视频拉片审片、写代码、调工具、画交互可视化图全能，极适合当大脑与导演。', cons:'Pro 额度有限，建议配合“文件驱动 + 短会话派单”与其他编程 Agent 接力互补。', scene:'总指挥统筹、视频审片拉片、文案策划、可视化原型。', rival:'与 Codex 绝佳搭档：一个管脑子审美，一个管重工程渲染。', trap:'别在一个长聊天里聊爆上下文，定期落盘开新会话最省额度！' },
+    'Remotion': { sub:'开源框架 · 用写代码精准渲染 60fps 高级视频', scores:[['文字清晰',10.0],['动效丝滑',9.8],['资产复用',10.0],['实拍感',5.0]], intro:'把 React 网页代码变成每一帧精确计算的 60fps 高清视频引擎！', pros:'文字 100% 锐利不乱码、物理动效与数据图表丝滑精准、写好组件以后换词 1 分钟出新片！', cons:'不适合生成真人演戏或写实风景（那是即梦/可灵的活）。', scene:'知识科普口播包装、数据可视化大片、高级 MG 动态信息图。', rival:'降维打击传统剪辑软件手动 K 帧与繁琐排版。', trap:'和实拍/视频生成素材结合做高级包装，效果最佳！' },
+    'ElevenLabs': { sub:'ElevenLabs · 全球拟人配音与情绪克隆天花板', scores:[['英文拟真',10.0],['情绪呼吸',9.8],['声音克隆',9.7],['中文性价比',7.5]], intro:'全球顶级 AI 语音合成平台，能模拟真实人类的停顿、气口、轻笑和情绪起伏。', pros:'几乎听不出 AI 味、支持高保真克隆自己声音、自带电影级音效生成。', cons:'按字符计费偏贵，中文下 Fish Audio / MiniMax 性价比更高。', scene:'出海英文视频、纪录片级旁白、高端商业广告。', rival:'中文赛道被 Fish Audio 与 MiniMax 强势追平。', trap:'合理用标点停顿控制节奏，效果像顶级配音演员。' },
+    'Suno': { sub:'Suno · AI 作曲与主题曲制造机', scores:[['旋律好听',9.7],['上手门槛',9.9],['风格丰富',9.6],['分轨精细',7.8]], intro:'输入几句歌词和风格，30 秒生成录音室级完整带编曲歌曲。', pros:'旋律极其抓耳、纯音乐 BGM 和洗脑主题曲一键生成，零版权焦虑。', cons:'精确改某一个小节的单个音符不如专业 DAW 灵活。', scene:'定制片头曲、情绪推进 BGM、魔性短剧神曲。', rival:'与 Udio 并称 AI 音乐双雄。', trap:'做口播背景音一定要勾“纯音乐（Instrumental）”，否则唱歌和说话打架！' }
+  };
+
+  // =========================================================================
+  // v2 阶段 1 实战流水线库（不变的基础框架 × 有效人机沟通 × 专属资产沉淀）
+  // =========================================================================
+  const PLAYBOOKS = {
+    'pb-blogger': {
+      id: 'pb_root', s: 'w', w: 238, isPlaybook: true,
+      title: '🎙️ AI 知识博主口播全流程', real: '有效沟通 → 框架 → 每步优化',
+      meta: '先和智能体有效沟通、看清 0→1 不变框架，再在每一步沉淀专属资产持续进化',
+      deliverable: '从 0 到 1 交付一条清晰、有质感、有个人辨识度的知识口播视频；更重要的是，通过这一套不变的 7 步框架，把你每次挑中的好风格、好表达、好素材沉淀进个人资产库，让智能体越用越懂你。',
+      prompt: `【发给你的智能体（如 Antigravity / Codex / Claude）· 启动立项】\n我想做一期知识口播视频，主题方向是：[用大白话说你想讲的事]。\n别急着替我写完，先按“选题→文案→素材→视觉→动效→音效→封面”的基础框架陪我一步步来：\n1. 先问我 2~3 个最关键的问题，摸清我想给观众带来什么感觉；\n2. 结合我的回答，给我 3 个不同方向的切口让我挑；\n3. 把我挑中的偏好记下来，沉淀成我后续做视频的专属规则。`,
+      tuneWords: ['先反向问我再动手', '给我 3 个方向挑', '别贩卖焦虑', '帮我记进个人偏好'],
+      assets: [
+        '个人创作偏好档案（记下你的口吻、审美感觉、喜欢/讨厌的风格，下次直接复用）',
+        '每期固定目录结构（原始素材 / 文案稿 / 视觉动效 / 成片与复盘，越做越清爽）'
+      ],
+      evolve: '核心心法：不要拿一堆背下来的专业术语去捆死 AI。你负责说清“目标和感觉”、当老板做选择；让智能体负责发挥创造力、给备选方案，并把你每次的审美选择沉淀成资产——AI 每进化一代，你的资产库就自动跟着增值。',
+      children: [
+        // 阶段一：内容与素材（Step 1 → Step 2 → Step 3）
+        {
+          id: 'pb_s1', s: 'o', w: 248, isPlaybook: true, edge: '① 内容定调',
+          title: '🎯 Step 1 · 选题定调 & 开场钩子', real: '解决 1 个真痛点',
+          meta: '只讲 1 个让观众点头的问题，前 5 秒说清看完能带走什么',
+          chips: ['Gemini', 'Claude', 'DeepSeek', 'Grok'],
+          deliverable: '明确本期只帮观众解决的 1 个具体困惑 + 1 句自然不夸张的前 5 秒开场白（让观众愿意继续听下去，而不是靠吓唬人留人）。',
+          prompt: `【发给你的智能体 · 选题与开场】\n我最近真实遇到/想通了一个问题：[用大白话描述你的想法或踩过的坑]。\n帮我做一期不制造焦虑、真正帮人解决困惑的口播视频：\n1. 先帮我提炼出 3 个不同的切入角度（比如：避坑复盘 / 底层拆解 / 实战演示）；\n2. 每个角度配一句“前 5 秒自然开场白”，不要说“大家好”，也不要用吓唬人的标题党；\n3. 顺便告诉我，你觉得哪个角度最容易让人想收藏，为什么？`,
+          tuneWords: ['只聚焦 1 个核心点', '前 5 秒给结论或画面感', '像朋友聊天不端着'],
+          assets: [
+            '高共鸣选题灵感池（平时刷到好问题、自己踩过的坑随时丢给 AI 归档）',
+            '经过验证的“开场钩子句式库”（挑出你最顺口的 3~5 种开头结构反复复用）'
+          ],
+          evolve: '当你每次挑出“这个开场我喜欢、那个太浮夸我不喜欢”并告诉 AI 原因，它会很快摸透你的表达底线，以后出的选题越来越贴合你的真实性格。',
+          children: [
+            {
+              id: 'pb_s2', s: 'o', w: 248, isPlaybook: true, edge: '选题定稿',
+              title: '✍️ Step 2 · 真人口播文案', real: '去 AI 味 + 顺逻辑',
+              meta: '先自由说出你的真实想法，再让 AI 顺逻辑、留口癖',
+              chips: ['Claude', 'DeepSeek', '豆包'],
+              deliverable: '一份你自己大声念出来完全不拗口、听起来就像在跟朋友聊天的口播稿，并标出哪里该停顿、哪里需要配画面演示。',
+              prompt: `【发给你的智能体 · 口播文案共创】\n下面是我随口聊出来的想法/语音转文字初稿：\n[粘贴你的大白话思路]\n请帮我整理成真人口播稿：\n1. 保留我原本说话的语气和习惯，删掉所有像写论文一样的“AI 腔”；\n2. 先别急着写死，把逻辑理顺后标出“哪里观众可能会听晕、需要加个生活类比或画面演示”；\n3. 写完后如果某段太书面，请给我 2 种更口语的改法让我挑。`,
+              tuneWords: ['短句多停顿', '多用生活类比', '标出需要配画面的地方'],
+              assets: [
+                '个人口播语感样本库（存下 2~3 篇你最满意的逐字稿，以后写新稿直接让 AI 对齐你的口吻）',
+                '专属“禁词表”（把你绝对不会说出口的尴尬词记下来，AI 以后自动避开）'
+              ],
+              evolve: '不要让 AI 凭空代写——你出真实观点和口语初稿，AI 负责理清结构和找类比。沉淀 3 篇满意稿件后，AI 就能高度还原你的个人语言风格。',
+              children: [
+                {
+                  id: 'pb_s3', s: 'o', w: 248, isPlaybook: true, edge: '口播稿定稿',
+                  title: '🎬 Step 3 · 口播与演示素材准备', real: '声音清晰 + 画面干净',
+                  meta: '把原始人声和录屏/实拍整理干净，去掉卡顿空白再进包装',
+                  chips: ['FFmpeg', 'Codex'],
+                  deliverable: '听着舒服无刺耳底噪的口播人声 + 删掉口误与长空白的流畅粗剪素材 + 手机上也能一眼看清字的演示录屏。',
+                  prompt: `【发给你的智能体（如 Codex）· 素材体检与预处理】\n我把本期原始口播和录屏素材放在了：[填写文件夹路径]。\n请先帮我做一次全面体检和预处理：\n1. 检查这批素材的声音清晰度、音量是否平稳、画面分辨率和帧率是否一致；如果有明显问题（比如底噪大或字太小）先提醒我；\n2. 帮我去掉明显的口误和过长空白停顿，保留自然说话的呼吸感；\n3. 整理出干净的素材清单和字幕时间轴，方便下一步对齐画面。`,
+                  tuneWords: ['保留自然呼吸感', '人声音量平稳', '录屏放大方便手机看'],
+                  assets: [
+                    '一键预处理脚本 / 流程配置（声音降噪、去空白、统一规格，以后每期丢进去自动跑完）',
+                    '个人拍摄/录屏环境清单（麦克风位置、录屏缩放比例，保证每期基础画质音质稳如老狗）'
+                  ],
+                  evolve: '这一步的脏活累活最适合交给编程智能体自动化。只要跑顺一次、存成你的固定预处理脚本，以后每期素材准备都能从 1 小时缩到 3 分钟。'
+                }
+              ]
+            }
+          ]
+        },
+
+        // 阶段二：视觉、动效与音效精包装（Step 4 → Step 5 → Step 6）
+        {
+          id: 'pb_s4', s: 'g', w: 248, isPlaybook: true, edge: '② 视听精装',
+          title: '🎨 Step 4 · 视觉风格 & 画面节奏', real: '先找感觉，再排画面',
+          meta: '不用自己瞎想配色排版——让 AI 采访你、出 3 套风格供你挑',
+          chips: ['Gemini', 'Antigravity', 'Midjourney', '即梦生图'],
+          deliverable: '一套你一眼喜欢、全片统一的视觉感觉（背景基调、强调色、字体、卡片样式）+ 一份按口播节奏排好的画面切换表。',
+          prompt: `【发给你的智能体 · 探索并确立我的视觉风格】\n这是我这期的口播稿：[粘贴文案或路径]。\n我还不想被固定套路框死，请帮我找到最适合我气质的视觉方向：\n1. 先问我 2~3 个关于审美偏好的选择题（比如喜欢科技冷峻、温暖极简、还是杂志质感，或者让我发 2 张平时觉得好看的截图）；\n2. 结合我的回答，给我设计 3 套截然不同的视觉样板（说明配色、字体和画面布局感觉）让我挑；\n3. 等我挑中后，再按我的口播节奏，标出哪几句话最值得切画面或弹信息卡片。`,
+          tuneWords: ['画面克制留白', '避开平台底部/右侧按钮区', '每几秒给一次视觉焦点变化'],
+          assets: [
+            '个人视觉风格说明书（把你挑中的配色、字体、排版感觉存下来，形成频道辨识度）',
+            '高颜值参考图集（平时看到喜欢的网页、电影截图、博主排版随时收进来喂给 AI）'
+          ],
+          evolve: '好审美不是背理论背出来的，是“看多 + 挑出来”的。让 AI 每次出 3 套方案供你点菜，挑中就存进你的风格库，你会越来越清楚自己要什么。',
+          children: [
+            {
+              id: 'pb_s5', s: 'g', w: 248, isPlaybook: true, edge: '视觉定调',
+              title: '✨ Step 5 · 动效表达与信息可视化', real: '帮观众听懂，而非炫技',
+              meta: '动效是为内容服务的：重点信息弹得利索好看，绝不喧宾夺主',
+              chips: ['Remotion', 'Codex', 'Claude Code'],
+              deliverable: '贴合你说话语速的信息卡片、对比动画或流程图片段——观众扫一眼就懂你在讲什么，且以后换字就能直接复用。',
+              prompt: `【发给你的智能体（如 Codex / Antigravity）· 动效共创】\n我想给这段口播配一个信息可视化动效：[粘贴对应 1~2 句口播词]。\n请按我之前存好的个人视觉风格自由发挥：\n1. 先结合我这段话的逻辑，给我推荐 2~3 种最容易让观众看懂的动态呈现方式（例如对比展开、步骤推进、重点高亮）；\n2. 节奏要贴合我正常说话的语速，干脆利索、有自然流畅的动感，不要慢吞吞拖泥带水；\n3. 先出一段可预览的小样给我挑，确认满意后做成“改字就能复用”的模板存进我的组件库。`,
+              tuneWords: ['贴合口播语速', '入场干脆有回弹感', '文字清晰不晃眼'],
+              assets: [
+                '可复用动效组件/模板库（每做完一个满意的卡片或流程图，存成可视化图鉴，下期点菜直接换字）',
+                '你喜欢的节奏标尺（把你觉得“刚刚好不拖沓”的几个动效小样存作参照，AI 一看就懂你的手感）'
+              ],
+              evolve: '别拿死板参数限制 AI 的创意——先让它围绕“怎么让观众一秒看懂”出几种灵动方案，你挑中最舒服的那个存成组件，以后每期视频都在帮你攒复利。',
+              children: [
+                {
+                  id: 'pb_s6', s: 'g', w: 248, isPlaybook: true, edge: '动效定型',
+                  title: '🔊 Step 6 · 声音质感与氛围配乐', real: '听着高级，绝不抢人声',
+                  meta: '高级感有一半是听出来的：恰到好处的音效点缀 + 舒服的背景氛围',
+                  chips: ['Suno', 'ElevenLabs', 'FFmpeg'],
+                  deliverable: '人声清晰透亮 + 关键画面切换有干净利落的声音反馈 + 情绪贴合且绝不喧宾夺主的背景音乐。',
+                  prompt: `【发给你的智能体 · 声音与配乐搭配】\n这是我刚做好的视频/动效片段：[说明画面内容或文件路径]。\n请帮我把声音质感拉满，但保持克制不吵人：\n1. 根据画面风格，帮我推荐 2~3 种不同气质的背景音乐方向（纯音乐不带人声，避免和我说话打架）；\n2. 挑出画面里最需要声音反馈的 2~3 个关键节点，给我配几组干净高级的音效方案试听挑选；\n3. 合成时确保人声永远最清晰，音效结尾自然收尾不生硬截断。`,
+                  tuneWords: ['纯音乐不抢人声', '只在重点转场点缀', '音效自然收尾不硬切'],
+                  assets: [
+                    '个人精选无版权音效库（挑出你百听不厌的 10~20 个点击、气流、提示音，做成试听网页随时点菜）',
+                    '频道专属 BGM 歌单（按轻松/深度/燃感分类存档，彻底告别每期花 1 小时找音乐）'
+                  ],
+                  evolve: '声音是最容易被忽略、却最容易拉开高级感的一环。让智能体帮你把挑好的音效和配乐沉淀成“听觉资产库”，以后做动效时顺手就能音画一体交付。'
+                }
+              ]
+            }
+          ]
+        },
+
+        // 阶段三：成片交付、封面与资产复利（Step 7）
+        {
+          id: 'pb_s7', s: 'p', w: 255, isPlaybook: true, edge: '③ 交付与复利',
+          title: '🚀 Step 7 · 成片终审、封面与资产进化', real: '发布闭环 + 越做越轻松',
+          meta: '好内容配好门面，做完这一期立刻把收获存进系统，下期直接起飞',
+          chips: ['即梦生图', 'Nano Banana', 'Antigravity', 'GitHub'],
+          deliverable: '检查过错别字与观感的最终成片 + 手机小图也能一眼看清的封面与标题 + 本期沉淀下来的新模板与复盘笔记。',
+          prompt: `【发给你的智能体 · 终审、封面与资产沉淀】\n本期视频《[填主题]》已经合成好了，请帮我做最后三件事：\n1. 帮我从“第一次刷到这条视频的观众”视角看一遍，挑出最影响观感的 1~2 个小瑕疵；\n2. 按“不制造焦虑、直接点出价值”的基调，给我 3 组封面主字（简短好认）和标题备选让我挑；\n3. 把这期新验证好用的开场、动效、音效和我的最新偏好，帮我整理归档进我的个人资产库，方便下期直接复用。`,
+          tuneWords: ['缩成手机小图看清大字', '标题给价值不吓人', '把本期好东西存进资产库'],
+          assets: [
+            '高点击封面与标题样本库（记录哪类构图和标题数据最好，持续迭代）',
+            '单期复盘与成长日志（哪怕只记 3 条“这期什么最省时间 / 下期改什么”，10 期之后就是别人抄不走的护城河）'
+          ],
+          evolve: '发完视频不是结束，而是资产复利的开始。每做完一期让智能体帮你做一次“归档进化”，你的框架会越来越稳、AI 会越来越懂你、做视频也会越来越轻松。'
+        }
+      ]
+    }
+  };
+
+  let currentMode = 'tree'; // 默认聚焦全景知识树主图
+  let layoutDir = 'td';     // 默认自上而下（完美适配 16:9 横屏）
+  function getActiveTree() {
+    return currentMode === 'tree' ? TREE : PLAYBOOKS[currentMode];
+  }
+
+  // 默认全部展开；也可折叠
+  const collapsed = new Set();
+
+  const world = document.getElementById('world');
+  const svg = document.getElementById('edges');
+  const nodesLayer = document.getElementById('nodes-layer');
+  const viewport = document.getElementById('viewport');
+  const drawerBackdrop = document.getElementById('drawer-backdrop');
+  const drawer = document.getElementById('drawer');
+  const backBtn = document.getElementById('dr-back');
+  const drTreeBody = document.getElementById('dr-tree-body');
+  const drPlaybookBody = document.getElementById('dr-playbook-body');
+
+  let currentNode = null;
+  const H_GAP = 92;        // 左→右模式：横向层级间距
+  const V_GAP = 18;        // 左→右模式：同层节点纵向间距
+  const TD_COL_GAP = 28;   // 上→下模式：同层列间距
+  const TD_ROW_GAP = 54;   // 上→下模式：父子上下层间距
+  const TD_STACK_INDENT = 24; // 上→下模式：纯叶子垂直挂列缩进
+  const TD_STACK_GAP = 14;    // 上→下模式：垂直挂列卡片间距
+
+  function getVisibleKids(node) {
+    if (!node.children || node.children.length === 0 || collapsed.has(node.id)) return [];
+    return node.children;
+  }
+
+  function isVerticalStack(node) {
+    const kids = getVisibleKids(node);
+    return node.depth >= 1 && kids.length > 1 && kids.every(c => getVisibleKids(c).length === 0);
+  }
+
+  // 模式 A：自上而下（16:9 横屏黄金组织架构布局，基于真实 DOM 高度零重叠）
+  function measureTopDown(node, depth) {
+    node.depth = depth;
+    const w = node.w || 240;
+    const kids = getVisibleKids(node);
+    if (kids.length === 0) {
+      node.subW = w;
+      node.subH = node.h;
+      return;
+    }
+    kids.forEach(c => measureTopDown(c, depth + 1));
+    if (isVerticalStack(node)) {
+      const maxKidW = Math.max(...kids.map(c => c.w || 240));
+      node.subW = Math.max(w, TD_STACK_INDENT + maxKidW);
+      const stackH = kids.reduce((sum, c) => sum + c.h, 0) + (kids.length - 1) * TD_STACK_GAP;
+      node.subH = node.h + 26 + stackH;
+    } else {
+      const kidsW = kids.reduce((sum, c) => sum + c.subW, 0) + (kids.length - 1) * TD_COL_GAP;
+      node.subW = Math.max(w, kidsW);
+      const maxKidH = Math.max(...kids.map(c => c.subH));
+      node.subH = node.h + TD_ROW_GAP + maxKidH;
+    }
+  }
+
+  function placeTopDown(node, leftX, topY) {
+    const w = node.w || 240;
+    const kids = getVisibleKids(node);
+    if (kids.length === 0) {
+      node.x = leftX + (node.subW - w) / 2;
+      node.y = topY;
+      return;
+    }
+    if (isVerticalStack(node)) {
+      node.x = leftX;
+      node.y = topY;
+      let curY = topY + node.h + 26;
+      kids.forEach(c => {
+        c.x = leftX + TD_STACK_INDENT;
+        c.y = curY;
+        c.inStack = true;
+        curY += c.h + TD_STACK_GAP;
+      });
+    } else {
+      const kidsTotalW = kids.reduce((sum, c) => sum + c.subW, 0) + (kids.length - 1) * TD_COL_GAP;
+      let curX = leftX + (node.subW - kidsTotalW) / 2;
+      const childTopY = topY + node.h + TD_ROW_GAP;
+      kids.forEach(c => {
+        c.inStack = false;
+        placeTopDown(c, curX, childTopY);
+        curX += c.subW + TD_COL_GAP;
+      });
+      const first = kids[0], last = kids[kids.length - 1];
+      const firstCenter = first.x + (first.w || 240) / 2;
+      const lastCenter = last.x + (last.w || 240) / 2;
+      node.x = (firstCenter + lastCenter) / 2 - w / 2;
+      node.y = topY;
+    }
+  }
+
+  // 模式 B：从左到右（基于真实 DOM 高度零重叠）
+  function layoutLeftRight(node, depth, topY) {
+    node.depth = depth;
+    const kids = getVisibleKids(node);
+    if (kids.length === 0) {
+      node.y = topY;
+      node.subH = node.h;
+      return topY + node.h + V_GAP;
+    }
+    let curY = topY;
+    kids.forEach(c => { curY = layoutLeftRight(c, depth + 1, curY); });
+    const first = kids[0], last = kids[kids.length - 1];
+    const mid = (first.y + first.h / 2 + last.y + last.h / 2) / 2;
+    node.y = Math.max(topY, mid - node.h / 2);
+    node.subH = curY - topY - V_GAP;
+    return Math.max(curY, node.y + node.h + V_GAP);
+  }
+
+  function assignXLeftRight(node, startX) {
+    node.x = startX;
+    const kids = getVisibleKids(node);
+    if (kids.length > 0) {
+      const nextX = startX + (node.w || 240) + H_GAP;
+      kids.forEach(c => assignXLeftRight(c, nextX));
+    }
+  }
+
+  let bounds = { maxX: 1200, maxY: 800 };
+
+  function renderAll() {
+    const rootTree = getActiveTree();
+    world.classList.toggle('dir-td', layoutDir === 'td');
+    nodesLayer.innerHTML = '';
+    svg.innerHTML = '';
+    bounds = { maxX: 0, maxY: 0 };
+
+    const visibleNodes = [];
+    const edges = [];
+
+    // 第 1 步：先创建可见 DOM 并读取真实渲染高度（彻底杜绝任何卡片重叠）
+    function buildDom(n, depth) {
+      n.depth = depth;
+      n.inStack = false;
+      const w = n.w || 240;
+      const el = document.createElement('div');
+      el.className = 'node' + (currentNode && currentNode.id === n.id ? ' active' : '');
+      el.style.width = w + 'px';
+      el.style.left = '0px';
+      el.style.top = '0px';
+
+      const hasKids = n.children && n.children.length > 0;
+      const isCol = collapsed.has(n.id);
+
+      el.innerHTML = `
+        ${depth > 0 ? '<div class="port-in"></div>' : ''}
+        ${hasKids ? `<button class="toggle-btn" title="${isCol ? '展开分支' : '折叠分支'}">${isCol ? '+' : '−'}</button>` : ''}
+        <div class="n-hdr h-${n.s} ${(!n.meta && !n.chips) ? 'only' : ''}">
+          <span>${n.title}</span>
+          ${n.real ? `<span class="n-real">${n.real}</span>` : ''}
+        </div>
+        ${(n.meta || n.chips) ? `
+          <div class="n-body">
+            ${n.meta ? `<div class="n-meta">${n.meta}</div>` : ''}
+            ${n.chips ? `<div class="n-chips">${n.chips.map(c => `<span class="chip ${n.s}" data-chip="${c}">${c}</span>`).join('')}</div>` : ''}
+          </div>
+        ` : ''}
+      `;
+      nodesLayer.appendChild(el);
+      n.el = el;
+      n.h = Math.max(el.offsetHeight, 56);
+      visibleNodes.push(n);
+
+      if (hasKids) {
+        const tb = el.querySelector('.toggle-btn');
+        tb.addEventListener('mousedown', e => e.stopPropagation());
+        tb.addEventListener('click', e => {
+          e.stopPropagation();
+          if (collapsed.has(n.id)) collapsed.delete(n.id);
+          else collapsed.add(n.id);
+          renderAll();
+          fitView();
+        });
+      }
+
+      el.querySelectorAll('.chip').forEach(chipEl => {
+        chipEl.addEventListener('mousedown', e => e.stopPropagation());
+        chipEl.addEventListener('click', e => {
+          e.stopPropagation();
+          document.querySelectorAll('.node').forEach(x => x.classList.remove('active'));
+          el.classList.add('active');
+          openChipDrawer(chipEl.dataset.chip, n, chipEl);
+        });
+      });
+
+      el.addEventListener('mousedown', e => e.stopPropagation());
+      el.addEventListener('click', e => {
+        e.stopPropagation();
+        document.querySelectorAll('.node').forEach(x => x.classList.remove('active'));
+        el.classList.add('active');
+        openNodeDrawer(n);
+      });
+
+      if (hasKids && !isCol) {
+        n.children.forEach(c => {
+          edges.push([n, c]);
+          buildDom(c, depth + 1);
+        });
+      }
+    }
+
+    buildDom(rootTree, 0);
+
+    // 第 2 步：按真实高度精确排布坐标
+    if (layoutDir === 'td') {
+      measureTopDown(rootTree, 0);
+      placeTopDown(rootTree, 40, 48);
+    } else {
+      layoutLeftRight(rootTree, 0, 56);
+      assignXLeftRight(rootTree, 48);
+    }
+
+    // 第 3 步：应用最终坐标与端口方向
+    visibleNodes.forEach(n => {
+      const w = n.w || 240;
+      n.el.style.left = n.x + 'px';
+      n.el.style.top = n.y + 'px';
+      const port = n.el.querySelector('.port-in');
+      if (port) {
+        port.classList.toggle('port-top', layoutDir === 'td' && !n.inStack);
+      }
+      bounds.maxX = Math.max(bounds.maxX, n.x + w + 60);
+      bounds.maxY = Math.max(bounds.maxY, n.y + n.h + 60);
+    });
+
+    svg.setAttribute('width', bounds.maxX);
+    svg.setAttribute('height', bounds.maxY);
+
+    // 第 4 步：绘制零交叉树状连线 + 流动光点
+    edges.forEach(([p, c], idx) => {
+      const pw = p.w || 240, cw = c.w || 240;
+      let d = '', lx = 0, ly = 0;
+
+      if (layoutDir === 'td') {
+        if (c.inStack) {
+          // 垂直挂列：从父卡底部左侧引出优雅圆角总线连向子卡左侧中心
+          const x1 = p.x + 12;
+          const y1 = p.y + p.h;
+          const x2 = c.x;
+          const y2 = c.y + c.h / 2;
+          const r = 9;
+          d = `M ${x1} ${y1} L ${x1} ${y2 - r} Q ${x1} ${y2} ${x1 + r} ${y2} L ${x2} ${y2}`;
+          lx = x2 - 8;
+          ly = y2 - 14;
+        } else {
+          // 横向分支/单链向下：从父卡底部中心平滑 S 曲线连向子卡顶部中心
+          const x1 = p.x + pw / 2;
+          const y1 = p.y + p.h;
+          const x2 = c.x + cw / 2;
+          const y2 = c.y;
+          const my = (y1 + y2) / 2;
+          d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+          lx = x2;
+          ly = y2 - 22;
+        }
+      } else {
+        const x1 = p.x + pw;
+        const y1 = p.y + p.h / 2;
+        const x2 = c.x;
+        const y2 = c.y + c.h / 2;
+        const mx = (x1 + x2) / 2;
+        d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+        lx = x2 - H_GAP * 0.48;
+        ly = y2 - 14;
+      }
+
+      const pid = `tp-${idx}`;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('id', pid);
+      path.setAttribute('d', d);
+      path.setAttribute('class', `tree-path c-${c.s}`);
+      svg.appendChild(path);
+
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('r', '3.1');
+      dot.setAttribute('fill', c.s === 'o' ? '#fdba74' : c.s === 'g' ? '#86efac' : c.s === 'b' ? '#7dd3fc' : '#e9d5ff');
+      const anim = document.createElementNS('http://www.w3.org/2000/svg', 'animateMotion');
+      anim.setAttribute('dur', '2.5s');
+      anim.setAttribute('repeatCount', 'indefinite');
+      const mp = document.createElementNS('http://www.w3.org/2000/svg', 'mpath');
+      mp.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', `#${pid}`);
+      anim.appendChild(mp);
+      dot.appendChild(anim);
+      svg.appendChild(dot);
+
+      if (c.edge && !c.inStack) {
+        const tw = c.edge.length * 11 + 16;
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', lx - tw / 2); rect.setAttribute('y', ly - 9);
+        rect.setAttribute('width', tw); rect.setAttribute('height', 18); rect.setAttribute('rx', 5);
+        rect.setAttribute('class', 'el-bg');
+        svg.appendChild(rect);
+
+        const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        txt.setAttribute('x', lx); txt.setAttribute('y', ly + 0.5);
+        txt.setAttribute('class', 'el-txt');
+        txt.textContent = c.edge;
+        svg.appendChild(txt);
+      }
+    });
+  }
+
+  function escHtml(str) {
+    return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function openNodeDrawer(n) {
+    currentNode = n;
+    document.querySelectorAll('.chip').forEach(c => c.classList.remove('chip-active'));
+    backBtn.classList.remove('show');
+    document.getElementById('dr-title').textContent = n.title;
+
+    if (n.isPlaybook) {
+      drTreeBody.style.display = 'none';
+      drPlaybookBody.style.display = 'block';
+      document.getElementById('dr-sub').textContent = '不变环节 · ' + (n.real || '');
+
+      const tuneHtml = (n.tuneWords || []).map(w => `<span class="pb-tune-tag">${escHtml(w)}</span>`).join('');
+      const assetsHtml = (n.assets || []).map(a => `<li>${escHtml(a)}</li>`).join('');
+
+      drPlaybookBody.innerHTML = `
+        <div class="dr-sec">
+          <div class="dr-lbl lbl-g">🎯 ① 本步做什么 & 交付什么</div>
+          <div class="dr-txt">${escHtml(n.deliverable)}</div>
+        </div>
+        <div class="dr-sec">
+          <div class="dr-lbl lbl-b">
+            <span>💬 ② 怎么和你的智能体有效沟通</span>
+            <button class="pb-copy-btn" id="btn-copy-prompt">📋 一键复制</button>
+          </div>
+          <div class="pb-prompt-box" id="pb-prompt-text">${escHtml(n.prompt)}</div>
+          ${tuneHtml ? `<div class="pb-tune-note">💡 平时用大白话放手让 AI 发挥；仅在改不对味时，可丢这几个微调词点拨：</div><div class="pb-tune-wrap">${tuneHtml}</div>` : ''}
+        </div>
+        <div class="dr-sec">
+          <div class="dr-lbl lbl-o">📦 ③ 这一步沉淀什么专属资产（让 AI 越用越懂你）</div>
+          <ul class="pb-checks">${assetsHtml}</ul>
+          <div class="pb-evolve-box">${escHtml(n.evolve)}</div>
+        </div>
+      `;
+
+      const copyBtn = document.getElementById('btn-copy-prompt');
+      if (copyBtn) {
+        copyBtn.onclick = () => {
+          const text = n.prompt || '';
+          const markCopied = () => {
+            copyBtn.textContent = '✓ 已复制，去发给 AI 吧';
+            copyBtn.classList.add('copied');
+            setTimeout(() => { copyBtn.textContent = '📋 一键复制'; copyBtn.classList.remove('copied'); }, 1800);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(markCopied).catch(() => {
+              const ta = document.createElement('textarea');
+              ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+              markCopied();
+            });
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+            markCopied();
+          }
+        };
+      }
+      showDrawer();
+      return;
+    }
+
+    drPlaybookBody.style.display = 'none';
+    drTreeBody.style.display = 'block';
+    document.getElementById('sec-scores').style.display = 'none';
+    document.getElementById('lbl-1').textContent = '🏢 在这家公司里的形象角色';
+    document.getElementById('lbl-2').textContent = '⚙️ 真实 AI 世界的底层原理 & 实际作用';
+    document.getElementById('lbl-3').textContent = '🎒 顺手搞懂它附带的子术语';
+    document.getElementById('lbl-4').textContent = '🔗 上下游协作关系';
+    document.getElementById('lbl-5').textContent = '⚔️ 同岗位竞品 PK 与选型口诀';
+    document.getElementById('lbl-6').textContent = '🚨 小白最容易踩的坑';
+
+    document.getElementById('dr-sub').textContent = '对应真实 AI 术语：' + (n.real || '');
+    document.getElementById('dr-company').textContent = n.company || '';
+    document.getElementById('dr-real').textContent = n.actual || '';
+    document.getElementById('dr-terms').textContent = n.terms || '';
+    document.getElementById('dr-flow').textContent = n.flow || '';
+    document.getElementById('dr-pk').textContent = n.pk || '';
+    document.getElementById('dr-trap').textContent = n.trap || '';
+    showDrawer();
+  }
+
+  function openChipDrawer(chipText, parentNode, chipEl) {
+    currentNode = parentNode;
+    drPlaybookBody.style.display = 'none';
+    drTreeBody.style.display = 'block';
+    document.querySelectorAll('.chip').forEach(c => c.classList.remove('chip-active'));
+    if (chipEl) chipEl.classList.add('chip-active');
+    backBtn.textContent = parentNode.isPlaybook ? '← 返回本步实战打法与 AI 沟通模板' : '← 返回所属部门总览';
+    backBtn.classList.add('show');
+
+    let prof = CHIP_PROFILES[chipText];
+    if (!prof) {
+      const key = Object.keys(CHIP_PROFILES).find(k => chipText.includes(k) || k.includes(chipText));
+      if (key) prof = CHIP_PROFILES[key];
+    }
+
+    if (prof) {
+      document.getElementById('dr-title').textContent = '🔍 模型/工具单品测评：' + chipText;
+      document.getElementById('dr-sub').textContent = prof.sub;
+      document.getElementById('sec-scores').style.display = 'block';
+      document.getElementById('dr-scores').innerHTML = prof.scores.map(([name, val]) => `
+        <div class="score-row">
+          <span>${name}</span>
+          <div class="bar-bg"><div class="bar-fill" style="width:${val * 10}%"></div></div>
+          <span style="color:#fff;font-weight:700;text-align:right;">${val}</span>
+        </div>
+      `).join('');
+
+      document.getElementById('lbl-1').textContent = '📌 一句话简介';
+      document.getElementById('lbl-2').textContent = '👍 核心优点（什么活儿找它最爽）';
+      document.getElementById('lbl-3').textContent = '👎 明显缺点（短板在哪）';
+      document.getElementById('lbl-4').textContent = '🎯 最佳实战场景';
+      document.getElementById('lbl-5').textContent = '⚔️ 直接对标竞品怎么选';
+      document.getElementById('lbl-6').textContent = '🚨 用它最容易踩的坑';
+
+      document.getElementById('dr-company').textContent = prof.intro;
+      document.getElementById('dr-real').textContent = prof.pros;
+      document.getElementById('dr-terms').textContent = prof.cons;
+      document.getElementById('dr-flow').textContent = prof.scene;
+      document.getElementById('dr-pk').textContent = prof.rival;
+      document.getElementById('dr-trap').textContent = prof.trap;
+    } else {
+      document.getElementById('dr-title').textContent = '🏷️ 单品定位：' + chipText;
+      document.getElementById('dr-sub').textContent = '所属工位：' + parentNode.title;
+      document.getElementById('sec-scores').style.display = 'none';
+      document.getElementById('lbl-1').textContent = '📌 所在环节说明';
+      document.getElementById('lbl-2').textContent = '⚙️ 核心作用';
+      document.getElementById('lbl-3').textContent = '🎒 关联要点';
+      document.getElementById('lbl-4').textContent = '🔗 协作位置';
+      document.getElementById('lbl-5').textContent = '⚔️ 选型提示';
+      document.getElementById('lbl-6').textContent = '🚨 补充说明';
+      document.getElementById('dr-company').textContent = `【${chipText}】位于“${parentNode.title}”。${parentNode.company || parentNode.deliverable || ''}`;
+      document.getElementById('dr-real').textContent = parentNode.actual || parentNode.meta || '';
+      document.getElementById('dr-terms').textContent = parentNode.terms || '点击左上角“返回本步实战打法”可查看完整三档攻略与沟通模板。';
+      document.getElementById('dr-flow').textContent = parentNode.flow || '属于该实战步骤推荐使用的工具/引擎。';
+      document.getElementById('dr-pk').textContent = parentNode.pk || '按小白 / 进阶 / 专业三档按需选用，不必一次全学。';
+      document.getElementById('dr-trap').textContent = `【${chipText}】目前展示的是所属环节通用说明，后续可按需单独补充它的优缺点测评卡。`;
+    }
+    showDrawer();
+  }
+
+  function showDrawer() {
+    drawer.scrollTop = 0;
+    drawerBackdrop.classList.add('open');
+    drawer.classList.add('open');
+  }
+
+  function closeDrawer() {
+    drawerBackdrop.classList.remove('open');
+    drawer.classList.remove('open');
+    document.querySelectorAll('.node').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.chip').forEach(c => c.classList.remove('chip-active'));
+  }
+
+  drawerBackdrop.addEventListener('mousedown', e => {
+    if (e.target === drawerBackdrop) closeDrawer();
+  });
+  drawerBackdrop.addEventListener('wheel', e => {
+    if (!e.target.closest('.drawer')) e.preventDefault();
+  }, { passive: false });
+
+  backBtn.onclick = () => { if (currentNode) openNodeDrawer(currentNode); };
+  document.getElementById('dr-close').onclick = closeDrawer;
+
+  let scale = 0.5, panX = 20, panY = 50;
+  function apply() { world.style.transform = `translate(${panX}px,${panY}px) scale(${scale})`; }
+  function fitView() {
+    const vw = viewport.clientWidth, vh = viewport.clientHeight - 64;
+    scale = Math.min((vw - 30) / bounds.maxX, (vh - 10) / bounds.maxY, 0.95);
+    panX = (vw - bounds.maxX * scale) / 2;
+    panY = 56 + (vh - bounds.maxY * scale) / 2;
+    apply();
+  }
+
+  viewport.addEventListener('mousedown', e => {
+    if (e.target.closest('.drawer') || e.target.closest('.toolbar') || e.target.closest('.node')) return;
+    viewport.classList.add('dragging');
+    const downX = e.clientX, downY = e.clientY;
+    const sx = e.clientX - panX, sy = e.clientY - panY;
+    let moved = false;
+    const onM = ev => {
+      if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 5) moved = true;
+      panX = ev.clientX - sx; panY = ev.clientY - sy; apply();
+    };
+    const onU = () => {
+      viewport.classList.remove('dragging');
+      window.removeEventListener('mousemove', onM);
+      window.removeEventListener('mouseup', onU);
+      if (!moved && drawer.classList.contains('open')) closeDrawer();
+    };
+    window.addEventListener('mousemove', onM);
+    window.addEventListener('mouseup', onU);
+  });
+
+  viewport.addEventListener('wheel', e => {
+    if (e.target.closest('.drawer')) return;
+    e.preventDefault();
+    const r = viewport.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const next = Math.min(1.6, Math.max(0.18, scale * (e.deltaY < 0 ? 1.12 : 0.89)));
+    panX = mx - (mx - panX) * (next / scale);
+    panY = my - (my - panY) * (next / scale);
+    scale = next;
+    apply();
+  }, { passive: false });
+
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+
+  function switchMode(mode) {
+    currentMode = mode;
+    collapsed.clear();
+    closeDrawer();
+    document.querySelectorAll('.mode-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+    const isTree = mode === 'tree';
+    document.getElementById('btn-collapse').style.display = isTree ? '' : 'none';
+    document.getElementById('tb-hint').innerHTML = isTree
+      ? '滚轮缩放 · 拖空白平移 · 点圆钮折叠/展开分支 · <b>点任意模型看优缺点测评</b>'
+      : '滚轮缩放 · 拖空白平移 · <b>点任意步骤看不变框架、AI 有效沟通法与资产沉淀</b>';
+    renderAll();
+    fitView();
+  }
+
+  document.querySelectorAll('.mode-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchMode(btn.dataset.mode));
+  });
+
+  const btnDir = document.getElementById('btn-dir');
+  btnDir.onclick = () => {
+    layoutDir = layoutDir === 'td' ? 'lr' : 'td';
+    btnDir.textContent = layoutDir === 'td' ? '⬇️ 自上而下（横屏）' : '➡️ 从左到右';
+    renderAll();
+    fitView();
+  };
+
+  document.getElementById('btn-in').onclick = () => { scale = Math.min(1.6, scale * 1.2); apply(); };
+  document.getElementById('btn-out').onclick = () => { scale = Math.max(0.18, scale * 0.82); apply(); };
+  document.getElementById('btn-fit').onclick = fitView;
+  document.getElementById('btn-expand').onclick = () => { collapsed.clear(); renderAll(); fitView(); };
+  document.getElementById('btn-collapse').onclick = () => {
+    collapsed.clear();
+    ['b_state', 'b_admin', 'b_biz', 'b_rival'].forEach(id => collapsed.add(id));
+    renderAll(); fitView();
+  };
+
+  window.addEventListener('resize', fitView);
+  setTimeout(() => { switchMode('tree'); }, 50);
+</script>
+</body>
+</html>
